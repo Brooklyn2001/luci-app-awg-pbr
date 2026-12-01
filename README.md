@@ -37,7 +37,7 @@
 
 1. Добавьте публичный ключ подписи и репозиторий проекта:
    ```sh
-   wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.brooklyn2001.github.io/luci-app-awg-pbr//luci-app-awg-pbr/
+   wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.github.io/luci-app-awg-pbr//luci-app-awg-pbr/
    echo "https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/apk/repositories.d/customfeeds.list
    ```
 2. Обновите списки пакетов и установите приложение:
