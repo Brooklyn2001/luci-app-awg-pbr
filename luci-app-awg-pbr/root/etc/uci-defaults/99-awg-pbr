@@ -1,0 +1,41 @@
+#!/bin/sh
+
+# 1. Настраиваем dnsmasq на чтение /etc/dnsmasq.d
+mkdir -p /etc/pbr_lists /etc/dnsmasq.d
+uci set dhcp.@dnsmasq[0].confdir='/etc/dnsmasq.d'
+uci set dhcp.@dnsmasq[0].noresolv='1'
+uci set dhcp.@dnsmasq[0].filter_aaaa='1'
+uci commit dhcp
+
+# 2. Создаём якорные политики в PBR, если их ещё нет
+if [ -z "$(uci -q get pbr.user)" ]; then
+	uci set pbr.user=policy
+	uci set pbr.user.name='External Lists Anchor'
+	uci set pbr.user.interface='AWG1'
+	uci set pbr.user.dest_addr='ifconfig.me'
+fi
+
+if [ -z "$(uci -q get pbr.cidr_lists)" ]; then
+	uci set pbr.cidr_lists=policy
+	uci set pbr.cidr_lists.name='Auto CDN Subnets'
+	uci set pbr.cidr_lists.interface='AWG1'
+	uci set pbr.cidr_lists.dest_addr='91.105.192.0/23 core.telegram.org'
+fi
+uci commit pbr
+
+# 3. Добавляем автообновление в cron и подгрузку CIDR в rc.local
+grep -q '/usr/lib/awg-pbr/engine.sh' /etc/crontabs/root 2>/dev/null || \
+	echo "30 4 * * * /usr/lib/awg-pbr/engine.sh update >/dev/null 2>&1" >> /etc/crontabs/root
+
+if [ -f /etc/rc.local ] && ! grep -q '/usr/lib/awg-pbr/engine.sh' /etc/rc.local; then
+	sed -i '/^exit 0/i /usr/lib/awg-pbr/engine.sh apply &' /etc/rc.local
+fi
+
+# 4. Сохраняем пользовательские списки при sysupgrade
+grep -q '/etc/pbr_lists/' /etc/sysupgrade.conf 2>/dev/null || echo '/etc/pbr_lists/' >> /etc/sysupgrade.conf
+
+/etc/init.d/rpcd restart
+/etc/init.d/cron enable
+/etc/init.d/cron restart
+
+exit 0

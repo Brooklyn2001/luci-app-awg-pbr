@@ -1,0 +1,17 @@
+{
+"luci-app-awg-pbr": {
+"description": "Grant access to AWG PBR Split Routing management",
+"read": {
+"ubus": {
+"luci.awg-pbr": [ "status", "get_custom" ]
+},
+"uci": [ "awg-pbr", "network" ]
+},
+"write": {
+"ubus": {
+"luci.awg-pbr": [ "run_update", "clean_stubs", "save_custom" ]
+},
+"uci": [ "awg-pbr" ]
+}
+}
+}

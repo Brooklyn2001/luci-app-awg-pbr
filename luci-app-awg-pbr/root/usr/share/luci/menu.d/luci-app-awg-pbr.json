@@ -1,0 +1,36 @@
+{
+"admin/services/awg-pbr": {
+"title": "AWG Split Routing",
+"order": 55,
+"action": {
+"type": "firstchild"
+},
+"depends": {
+"acl": [ "luci-app-awg-pbr" ]
+}
+},
+"admin/services/awg-pbr/overview": {
+"title": "Обзор и управление",
+"order": 1,
+"action": {
+"type": "view",
+"path": "awg-pbr/overview"
+}
+},
+"admin/services/awg-pbr/lists": {
+"title": "Списки и подсети",
+"order": 2,
+"action": {
+"type": "view",
+"path": "awg-pbr/lists"
+}
+},
+"admin/services/awg-pbr/settings": {
+"title": "Настройки",
+"order": 3,
+"action": {
+"type": "view",
+"path": "awg-pbr/settings"
+}
+}
+}

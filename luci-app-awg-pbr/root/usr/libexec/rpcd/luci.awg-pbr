@@ -1,0 +1,106 @@
+#!/bin/sh
+
+. /usr/share/libubox/jshn.sh
+. /lib/functions.sh
+
+config_load awg-pbr
+config_get IFACE global interface "AWG1"
+
+CUSTOM_FILE="/etc/pbr_lists/custom_list.txt"
+NFT_DOM_SET="pbr_${IFACE}_4_dst_ip_user"
+NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
+LOG_FILE="/tmp/awg_pbr_update.log"
+PID_FILE="/tmp/awg_pbr_update.pid"
+
+case "$1" in
+  list)
+    json_init
+    json_add_object "status"
+    json_close_object
+    json_add_object "run_update"
+    json_close_object
+    json_add_object "clean_stubs"
+    json_close_object
+    json_add_object "get_custom"
+    json_close_object
+    json_add_object "save_custom"
+      json_add_string "content" "string"
+    json_close_object
+    json_dump
+    ;;
+  call)
+    case "$2" in
+      status)
+        handshake=$(awg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}')
+        now=$(date +%s)
+        hs_age=-1
+        [ -n "$handshake" ] && [ "$handshake" -gt 0 ] && hs_age=$((now - handshake))
+
+        dom_ips=$(nft list set inet fw4 "$NFT_DOM_SET" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l)
+        cidr_nets=$(wc -l < /etc/pbr_lists/cdn_subnets.cidr 2>/dev/null || echo 0)
+        dom_total=$(cat /etc/pbr_lists/*.txt 2>/dev/null | grep -vE '^\s*(#|$)' | wc -l)
+        last_upd=$(cat /tmp/awg_pbr_last_update 2>/dev/null || echo "Никогда")
+
+        is_running=0
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+          is_running=1
+        fi
+        last_log=$(cat "$LOG_FILE" 2>/dev/null || true)
+
+        json_init
+        json_add_string "interface" "$IFACE"
+        json_add_int "handshake_age" "$hs_age"
+        json_add_int "active_domain_ips" "$dom_ips"
+        json_add_int "cidr_subnets" "$cidr_nets"
+        json_add_int "total_domains" "$dom_total"
+        json_add_string "last_update" "$last_upd"
+        json_add_int "is_running" "$is_running"
+        json_add_string "last_log" "$last_log"
+        json_dump
+        ;;
+      run_update)
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+          json_init
+          json_add_int "code" 1
+          json_add_string "output" "Обновление уже выполняется в фоне. Подождите 15-30 секунд и обновите страницу."
+          json_dump
+          exit 0
+        fi
+
+        (
+          /usr/lib/awg-pbr/engine.sh update > "$LOG_FILE" 2>&1
+          rm -f "$PID_FILE"
+        ) </dev/null >/dev/null 2>&1 &
+        echo $! > "$PID_FILE"
+
+        json_init
+        json_add_int "code" 0
+        json_add_string "output" "Обновление запущено в фоновом режиме. Через 20-30 секунд обновите страницу, чтобы увидеть новый статус и лог."
+        json_dump
+        ;;
+      clean_stubs)
+        out=$(/usr/lib/awg-pbr/engine.sh clean 2>&1)
+        json_init
+        json_add_string "output" "$out"
+        json_dump
+        ;;
+      get_custom)
+        content=$(cat "$CUSTOM_FILE" 2>/dev/null || true)
+        json_init
+        json_add_string "content" "$content"
+        json_dump
+        ;;
+      save_custom)
+        read -r input
+        json_load "$input"
+        json_get_var content content
+        printf "%s\n" "$content" | tr -d '\r' > "$CUSTOM_FILE"
+        out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
+        json_init
+        json_add_int "code" 0
+        json_add_string "output" "$out"
+        json_dump
+        ;;
+    esac
+    ;;
+esac
