@@ -76,14 +76,16 @@ jobs:
           OPKG_PRIV: ${{ secrets.OPKG_SIGNING_KEY }}
           OPKG_PUB: ${{ secrets.OPKG_PUBLIC_KEY }}
         run: |
+          export PATH="/builder/staging_dir/host/bin:$PATH"
           mkdir -p "$GITHUB_WORKSPACE/dist/24.10" "$GITHUB_WORKSPACE/dist/keys"
           printf "%s\n" "$OPKG_PRIV" > /tmp/opkg-private.key
           printf "%s\n" "$OPKG_PUB" > "$GITHUB_WORKSPACE/dist/keys/awg-pbr-opkg.pub"
           find bin/packages -name "luci-app-awg-pbr*.ipk" -exec cp {} "$GITHUB_WORKSPACE/dist/24.10/" \;
           ./scripts/ipkg-make-index.sh "$GITHUB_WORKSPACE/dist/24.10" > "$GITHUB_WORKSPACE/dist/24.10/Packages"
           gzip -9c "$GITHUB_WORKSPACE/dist/24.10/Packages" > "$GITHUB_WORKSPACE/dist/24.10/Packages.gz"
-          ./staging_dir/host/bin/usign -S -m "$GITHUB_WORKSPACE/dist/24.10/Packages" -s /tmp/opkg-private.key
+          usign -S -m "$GITHUB_WORKSPACE/dist/24.10/Packages" -s /tmp/opkg-private.key
           rm -f /tmp/opkg-private.key
+
 
       - uses: actions/upload-artifact@v4
         with:
