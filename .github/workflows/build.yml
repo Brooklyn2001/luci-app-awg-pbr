@@ -77,6 +77,7 @@ jobs:
           OPKG_PUB: ${{ secrets.OPKG_PUBLIC_KEY }}
         run: |
           export PATH="/builder/staging_dir/host/bin:$PATH"
+          ln -sf /usr/bin/sha256sum /builder/staging_dir/host/bin/sha256
           mkdir -p "$GITHUB_WORKSPACE/dist/24.10" "$GITHUB_WORKSPACE/dist/keys"
           printf "%s\n" "$OPKG_PRIV" > /tmp/opkg-private.key
           printf "%s\n" "$OPKG_PUB" > "$GITHUB_WORKSPACE/dist/keys/awg-pbr-opkg.pub"
@@ -85,6 +86,7 @@ jobs:
           gzip -9c "$GITHUB_WORKSPACE/dist/24.10/Packages" > "$GITHUB_WORKSPACE/dist/24.10/Packages.gz"
           usign -S -m "$GITHUB_WORKSPACE/dist/24.10/Packages" -s /tmp/opkg-private.key
           rm -f /tmp/opkg-private.key
+
 
 
       - uses: actions/upload-artifact@v4
