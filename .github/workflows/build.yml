@@ -40,10 +40,12 @@ jobs:
           printf "%s\n" "$APK_PUB" > "$GITHUB_WORKSPACE/dist/keys/awg-pbr-apk.pem"
           find bin/packages -name "luci-app-awg-pbr*.apk" -exec cp {} "$GITHUB_WORKSPACE/dist/25.12/" \;
           ./staging_dir/host/bin/apk mkndx \
+            --allow-untrusted \
             --sign /tmp/apk-private.pem \
             --output "$GITHUB_WORKSPACE/dist/25.12/packages.adb" \
             "$GITHUB_WORKSPACE/dist/25.12/"*.apk
           rm -f /tmp/apk-private.pem
+
 
       - uses: actions/upload-artifact@v4
         with:
