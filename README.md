@@ -37,8 +37,8 @@
 
 1. Добавьте публичный ключ подписи и репозиторий проекта:
    ```sh
-   wget -O /etc/apk/keys/awg-pbr-apk.pem https://github.io
-   echo "https://github.io" >> /etc/apk/repositories.d/customfeeds.list
+   wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.brooklyn2001.github.io/luci-app-awg-pbr//luci-app-awg-pbr/
+   echo "https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/apk/repositories.d/customfeeds.list
    ```
 2. Обновите списки пакетов и установите приложение:
    ```sh
@@ -49,9 +49,9 @@
 
 1. Добавьте публичный ключ и репозиторий проекта:
    ```sh
-   wget -O /tmp/awg-pbr-opkg.pub https://github.io
+   wget -O /tmp/awg-pbr-opkg.pub https://brooklyn2001.github.io/luci-app-awg-pbr/
    mv /tmp/awg-pbr-opkg.pub "/etc/opkg/keys/\$(usign -F -p /tmp/awg-pbr-opkg.pub)"
-   echo "src/gz awg_pbr https://github.io" >> /etc/opkg/customfeeds.conf
+   echo "src/gz awg_pbr https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/opkg/customfeeds.conf
    ```
 2. Установите `dnsmasq-full` (взамен базового `dnsmasq`) и сам пакет:
    ```sh
