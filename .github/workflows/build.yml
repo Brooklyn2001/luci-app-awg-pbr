@@ -21,26 +21,28 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup feeds and compile
+        working-directory: /builder
         run: |
           ./scripts/feeds update base luci
           ./scripts/feeds install -a -p luci
-          cp -r luci-app-awg-pbr package/
+          cp -r "$GITHUB_WORKSPACE/luci-app-awg-pbr" package/
           make defconfig
           make package/luci-app-awg-pbr/compile V=s
 
       - name: Sign and index APK feed
+        working-directory: /builder
         env:
           APK_PRIV: ${{ secrets.APK_SIGNING_KEY }}
           APK_PUB: ${{ secrets.APK_PUBLIC_KEY }}
         run: |
-          mkdir -p dist/25.12 dist/keys
+          mkdir -p "$GITHUB_WORKSPACE/dist/25.12" "$GITHUB_WORKSPACE/dist/keys"
           printf "%s\n" "$APK_PRIV" > /tmp/apk-private.pem
-          printf "%s\n" "$APK_PUB" > dist/keys/awg-pbr-apk.pem
-          find bin/packages -name "luci-app-awg-pbr*.apk" -exec cp {} dist/25.12/ \;
+          printf "%s\n" "$APK_PUB" > "$GITHUB_WORKSPACE/dist/keys/awg-pbr-apk.pem"
+          find bin/packages -name "luci-app-awg-pbr*.apk" -exec cp {} "$GITHUB_WORKSPACE/dist/25.12/" \;
           ./staging_dir/host/bin/apk mkndx \
             --sign /tmp/apk-private.pem \
-            --output dist/25.12/packages.adb \
-            dist/25.12/*.apk
+            --output "$GITHUB_WORKSPACE/dist/25.12/packages.adb" \
+            "$GITHUB_WORKSPACE/dist/25.12/"*.apk
           rm -f /tmp/apk-private.pem
 
       - uses: actions/upload-artifact@v4
@@ -58,25 +60,27 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup feeds and compile
+        working-directory: /builder
         run: |
           ./scripts/feeds update base luci
           ./scripts/feeds install -a -p luci
-          cp -r luci-app-awg-pbr package/
+          cp -r "$GITHUB_WORKSPACE/luci-app-awg-pbr" package/
           make defconfig
           make package/luci-app-awg-pbr/compile V=s
 
       - name: Sign and index IPK feed
+        working-directory: /builder
         env:
           OPKG_PRIV: ${{ secrets.OPKG_SIGNING_KEY }}
           OPKG_PUB: ${{ secrets.OPKG_PUBLIC_KEY }}
         run: |
-          mkdir -p dist/24.10 dist/keys
+          mkdir -p "$GITHUB_WORKSPACE/dist/24.10" "$GITHUB_WORKSPACE/dist/keys"
           printf "%s\n" "$OPKG_PRIV" > /tmp/opkg-private.key
-          printf "%s\n" "$OPKG_PUB" > dist/keys/awg-pbr-opkg.pub
-          find bin/packages -name "luci-app-awg-pbr*.ipk" -exec cp {} dist/24.10/ \;
-          ./scripts/ipkg-make-index.sh dist/24.10 > dist/24.10/Packages
-          gzip -9c dist/24.10/Packages > dist/24.10/Packages.gz
-          ./staging_dir/host/bin/usign -S -m dist/24.10/Packages -s /tmp/opkg-private.key
+          printf "%s\n" "$OPKG_PUB" > "$GITHUB_WORKSPACE/dist/keys/awg-pbr-opkg.pub"
+          find bin/packages -name "luci-app-awg-pbr*.ipk" -exec cp {} "$GITHUB_WORKSPACE/dist/24.10/" \;
+          ./scripts/ipkg-make-index.sh "$GITHUB_WORKSPACE/dist/24.10" > "$GITHUB_WORKSPACE/dist/24.10/Packages"
+          gzip -9c "$GITHUB_WORKSPACE/dist/24.10/Packages" > "$GITHUB_WORKSPACE/dist/24.10/Packages.gz"
+          ./staging_dir/host/bin/usign -S -m "$GITHUB_WORKSPACE/dist/24.10/Packages" -s /tmp/opkg-private.key
           rm -f /tmp/opkg-private.key
 
       - uses: actions/upload-artifact@v4
