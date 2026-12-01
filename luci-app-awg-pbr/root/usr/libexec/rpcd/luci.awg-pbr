@@ -62,7 +62,7 @@ case "$1" in
         if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
           json_init
           json_add_int "code" 1
-          json_add_string "output" "Обновление уже выполняется в фоне. Подождите 15-30 секунд и обновите страницу."
+          json_add_string "output" "Обновление уже выполняется в фоне."
           json_dump
           exit 0
         fi
@@ -75,7 +75,7 @@ case "$1" in
 
         json_init
         json_add_int "code" 0
-        json_add_string "output" "Обновление запущено в фоновом режиме. Через 20-30 секунд обновите страницу, чтобы увидеть новый статус и лог."
+        json_add_string "output" "Обновление запущено в фоновом режиме..."
         json_dump
         ;;
       clean_stubs)
@@ -91,7 +91,7 @@ case "$1" in
         json_dump
         ;;
       save_custom)
-        read -r input
+        input=$(cat)
         json_load "$input"
         json_get_var content content
         printf "%s\n" "$content" | tr -d '\r' > "$CUSTOM_FILE"

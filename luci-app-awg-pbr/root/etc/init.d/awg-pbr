@@ -1,0 +1,17 @@
+#!/bin/sh /etc/rc.common
+
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	/usr/lib/awg-pbr/engine.sh apply
+}
+
+reload_service() {
+	/usr/lib/awg-pbr/engine.sh apply
+}
+
+service_triggers() {
+	procd_add_reload_trigger "awg-pbr"
+}
