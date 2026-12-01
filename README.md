@@ -1,4 +1,4 @@
-# luci-app-awg-pbr
+# AWG Split Routing (luci-app-awg-pbr)
 
 Нативное приложение для веб-интерфейса **LuCI** (OpenWrt), автоматизирующее выборочную маршрутизацию (Split Tunneling) через **AmneziaWG / WireGuard**, **Policy-Based Routing (`pbr`)**, **`dnsmasq-full` (`nftset`)** и шифрованный **DNS-over-HTTPS (`https-dns-proxy`)**.
 
