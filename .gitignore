@@ -1,0 +1,8 @@
+# MiMoCode / локальные служебные файлы
+.mimocode/
+mimocode.json
+.cron-lock
+
+# Рабочие заметки (не входят в пакет)
+AGENTS.md
+TODO.md
