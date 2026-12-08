@@ -44,14 +44,15 @@ apply_dnsmasq() {
     }' >> "$tmp_conf"
   done
 
-  mv "$tmp_conf" "$DNSMASQ_OUT"
-  if dnsmasq --test >/dev/null 2>&1; then
-    /etc/init.d/dnsmasq reload >/dev/null 2>&1
-    echo "[OK] Конфигурация dnsmasq успешно применена."
-  else
-    echo "[ОШИБКА] Синтаксическая ошибка в $DNSMASQ_OUT"
+  if ! dnsmasq --test --conf-file="$tmp_conf" >/dev/null 2>&1; then
+    rm -f "$tmp_conf"
+    echo "[ОШИБКА] Синтаксическая ошибка в сгенерированной конфигурации; откат к предыдущей сохранён."
     return 1
   fi
+
+  mv "$tmp_conf" "$DNSMASQ_OUT"
+  /etc/init.d/dnsmasq reload >/dev/null 2>&1
+  echo "[OK] Конфигурация dnsmasq успешно применена."
 }
 
 apply_cidr_nft() {
@@ -97,9 +98,19 @@ fetch_all() {
   config_list_foreach lists group add_group
   config_list_foreach lists site add_site
 
+  # Валидная запись домена: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'.
+  DOMAIN_RE='^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
+
   if [ -s "$tmp_dom" ]; then
-    tr -d '\r' < "$tmp_dom" | grep -vE '^\s*(#|$)' | sort -u > "${LISTS_DIR}/opencck_auto.txt"
-    echo "[OK] Обновлено opencck_auto.txt ($(wc -l < "${LISTS_DIR}/opencck_auto.txt") доменов)."
+    tr -d '\r' < "$tmp_dom" | grep -vE '^\s*(#|$)' | sort -u > "${LISTS_DIR}/.opencck_auto.tmp"
+    opencck_count=$(grep -cE "$DOMAIN_RE" "${LISTS_DIR}/.opencck_auto.tmp")
+    if [ "$opencck_count" -ge 5 ]; then
+      grep -E "$DOMAIN_RE" "${LISTS_DIR}/.opencck_auto.tmp" > "${LISTS_DIR}/opencck_auto.txt"
+      echo "[OK] Обновлено opencck_auto.txt ($(wc -l < "${LISTS_DIR}/opencck_auto.txt") доменов)."
+    else
+      rm -f "${LISTS_DIR}/.opencck_auto.tmp"
+      echo "[ОШИБКА] Загрузка OpenCCK вернула слишком мало валидных доменов ($opencck_count); предыдущий список сохранён."
+    fi
   else
     echo "[ОШИБКА] Не удалось загрузить домены с OpenCCK."
   fi
