@@ -30,6 +30,9 @@ case "$1" in
     json_close_object
     json_add_object "toggle_offloading"
     json_close_object
+    json_add_object "test_domain"
+      json_add_string "domain" "string"
+    json_close_object
     json_dump
     ;;
   call)
@@ -150,6 +153,50 @@ case "$1" in
         json_init
         json_add_int "code" 0
         json_add_string "output" "Flow Offloading отключен (software и hardware)."
+        json_dump
+        ;;
+      test_domain)
+        input=$(cat)
+        json_load "$input"
+        json_get_var domain domain
+        domain=$(echo "$domain" | tr -d ' \t\r\n' | sed 's/^\.//')
+
+        # Совпадение по спискам: сам домен или любой его родительский уровень
+        in_list=0
+        d="$domain"
+        while [ -n "$d" ]; do
+          if grep -qx "$d" /etc/pbr_lists/*.txt 2>/dev/null; then in_list=1; break; fi
+          d=$(echo "$d" | sed 's/^[^.]*\.//')
+        done
+
+        # Резолв через локальный DNS (dnsmasq, настроенный на DoH)
+        resolved_ips=""
+        if command -v nslookup >/dev/null 2>&1; then
+          resolved_ips=$(nslookup "$domain" 127.0.0.1 2>/dev/null | awk '/^Address/ && !/^Address: 127/ { if ($2 ~ /^[0-9.]+$/) print $2 }')
+        fi
+
+        # Какие из IP присутствуют в nft-наборе доменов (трафик уйдёт через pbr)
+        in_nft=""
+        for ip in $resolved_ips; do
+          if nft list set inet fw4 "$NFT_DOM_SET" 2>/dev/null | grep -qF "$ip"; then
+            in_nft="$in_nft $ip"
+          fi
+        done
+
+        # Маршрут до первого IP (через какой интерфейс)
+        first_ip=$(echo $resolved_ips | awk '{print $1}')
+        route_info=""
+        if [ -n "$first_ip" ]; then
+          route_info=$(ip route get "$first_ip" 2>/dev/null | head -1)
+        fi
+
+        json_init
+        json_add_string "domain" "$domain"
+        json_add_int "in_list" "$in_list"
+        json_add_string "interface" "$IFACE"
+        json_add_string "resolved_ips" "$(echo $resolved_ips | xargs)"
+        json_add_string "in_nftset" "$(echo $in_nft | xargs)"
+        json_add_string "route" "$route_info"
         json_dump
         ;;
     esac

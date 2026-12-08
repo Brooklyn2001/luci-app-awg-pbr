@@ -11,6 +11,7 @@ var callGetCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'get_custom' }
 var callSaveCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'save_custom', params: [ 'content' ] });
 var callHealth = rpc.declare({ object: 'luci.awg-pbr', method: 'health' });
 var callToggleOffload = rpc.declare({ object: 'luci.awg-pbr', method: 'toggle_offloading' });
+var callTestDomain = rpc.declare({ object: 'luci.awg-pbr', method: 'test_domain', params: [ 'domain' ] });
 
 return view.extend({
 	load: function() {
@@ -141,12 +142,41 @@ return view.extend({
 
 		renderHealth(h);
 
+		var domainInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'youtube.com' });
+		var domainOutEl = E('pre', {
+			'style': 'white-space:pre-wrap; background:rgba(128,128,128,0.1); border:1px solid rgba(128,128,128,0.3); padding:8px; border-radius:4px; margin-top:8px; min-height:1em;'
+		});
+		var handleTestDomain = function() {
+			var dom = (domainInput.value || '').trim();
+			if (!dom)
+				return;
+			domainOutEl.textContent = 'Проверка ' + dom + '...';
+			callTestDomain(dom).then(function(res) {
+				var lines = [];
+				lines.push('Домен: ' + res.domain);
+				lines.push('В списке маршрутизации: ' + (res.in_list ? 'ДА' : 'нет'));
+				lines.push('VPN-интерфейс: ' + (res.interface || 'AWG1'));
+				lines.push('Резолвится в IP: ' + (res.resolved_ips || '—'));
+				lines.push('IP в nftset (пойдёт через VPN): ' + (res.in_nftset || '—'));
+				lines.push('Маршрут: ' + (res.route || '—'));
+				domainOutEl.textContent = lines.join('\n');
+			});
+		};
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', _('AWG Split Routing — Статус и управление')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Диагностика окружения (Health Check)')),
 				E('table', { 'class': 'table' }, healthBodyEl),
 				E('div', { 'style': 'margin-top:10px;' }, [ offloadBtn ])
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', _('Проверить маршрутизацию домена')),
+				E('div', { 'style': 'display:flex; gap:10px; align-items:center;' }, [
+					domainInput,
+					E('button', { 'class': 'btn cbi-button-action', 'click': handleTestDomain }, _('Проверить'))
+				]),
+				domainOutEl
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Состояние маршрутизации')),
