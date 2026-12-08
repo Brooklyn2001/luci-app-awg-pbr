@@ -150,9 +150,9 @@ case "$1" in
         /etc/init.d/pbr enabled 2>/dev/null && pbr_running=1 || pbr_running=0
         # интерфейс VPN
         ip link show dev "$IFACE" >/dev/null 2>&1 && iface_up=1 || iface_up=0
-        # локальные DoH-инстансы
-        (exec 3<>/dev/tcp/127.0.0.1/5053) 2>/dev/null && doh_vpn=1 || doh_vpn=0
-        (exec 3<>/dev/tcp/127.0.0.1/5054) 2>/dev/null && doh_wan=1 || doh_wan=0
+        # локальные DoH-инстансы (TCP-probe через curl; /dev/tcp — bashism, не работает в ash)
+        curl -s --max-time 2 -o /dev/null "telnet://127.0.0.1:5053" >/dev/null 2>&1 && doh_vpn=1 || doh_vpn=0
+        curl -s --max-time 2 -o /dev/null "telnet://127.0.0.1:5054" >/dev/null 2>&1 && doh_wan=1 || doh_wan=0
         # nft-наборы pbr
         nft_dom=0; nft_cidr=0
         nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1 && nft_dom=1
