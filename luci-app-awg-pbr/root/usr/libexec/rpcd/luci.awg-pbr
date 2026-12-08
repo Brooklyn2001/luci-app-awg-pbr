@@ -41,6 +41,10 @@ case "$1" in
         dom_total=$(cat /etc/pbr_lists/*.txt 2>/dev/null | grep -vE '^\s*(#|$)' | wc -l)
         last_upd=$(cat /tmp/awg_pbr_last_update 2>/dev/null || echo "Никогда")
 
+        nft_dom=0; nft_cidr=0
+        nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1 && nft_dom=1
+        nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1 && nft_cidr=1
+
         is_running=0
         if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
           is_running=1
@@ -53,6 +57,8 @@ case "$1" in
         json_add_int "active_domain_ips" "$dom_ips"
         json_add_int "cidr_subnets" "$cidr_nets"
         json_add_int "total_domains" "$dom_total"
+        json_add_int "nft_dom_set" "$nft_dom"
+        json_add_int "nft_cidr_set" "$nft_cidr"
         json_add_string "last_update" "$last_upd"
         json_add_int "is_running" "$is_running"
         json_add_string "last_log" "$last_log"

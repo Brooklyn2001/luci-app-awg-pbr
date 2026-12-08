@@ -25,6 +25,7 @@ return view.extend({
 		var cidrNetsEl = E('span');
 		var lastUpdEl = E('span');
 		var runningBadgeEl = E('span', { 'style': 'color:#ff9800;font-weight:bold;margin-left:8px;' });
+		var nftWarnEl = E('div', { 'style': 'display:none; margin:8px 0 0; padding:8px 10px; border:1px solid #f44336; border-radius:4px; color:#f44336; font-weight:bold; background:rgba(244,67,54,0.06);' });
 		var logPreEl = E('pre', {
 			'style': 'white-space:pre-wrap; background:rgba(128,128,128,0.15); border:1px solid rgba(128,128,128,0.3); padding:10px; border-radius:4px;'
 		});
@@ -46,6 +47,20 @@ return view.extend({
 			cidrNetsEl.textContent = String(s.cidr_subnets || 0);
 			lastUpdEl.textContent = s.last_update || _('Никогда');
 			runningBadgeEl.textContent = s.is_running ? _('(Выполняется обновление...)') : '';
+
+			var missing = [];
+			if (s.nft_dom_set === 0)
+				missing.push('pbr_' + s.interface + '_4_dst_ip_user');
+			if (s.nft_cidr_set === 0)
+				missing.push('pbr_' + s.interface + '_4_dst_ip_cidr_lists');
+			if (missing.length) {
+				nftWarnEl.textContent = 'Не найдены nft-наборы pbr: ' + missing.join(', ') +
+					'. Убедитесь, что сервис pbr запущен и настроен на интерфейс ' + (s.interface || 'AWG1') + '.';
+				nftWarnEl.style.display = '';
+			}
+			else {
+				nftWarnEl.style.display = 'none';
+			}
 
 			if (s.last_log) {
 				logPreEl.textContent = s.last_log;
@@ -93,6 +108,7 @@ return view.extend({
 			E('h2', _('AWG Split Routing — Статус и управление')),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Состояние маршрутизации')),
+				nftWarnEl,
 				E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left', 'width': '35%' }, _('Интерфейс VPN')),
