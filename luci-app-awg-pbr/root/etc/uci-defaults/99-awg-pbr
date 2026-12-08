@@ -26,6 +26,11 @@ grep -q '/usr/lib/awg-pbr/engine.sh' /etc/crontabs/root 2>/dev/null || \
 
 grep -q '/etc/pbr_lists/' /etc/sysupgrade.conf 2>/dev/null || echo '/etc/pbr_lists/' >> /etc/sysupgrade.conf
 
+# Проверка, что dnsmasq-full с поддержкой nftset на месте (иначе доменная маршрутизация не заработает).
+if ! dnsmasq -v 2>/dev/null | grep -qi nftset; then
+	logger -t awg-pbr "WARNING: dnsmasq без поддержки nftset. Установите пакет dnsmasq-full (заменив базовый dnsmasq)."
+fi
+
 /etc/init.d/awg-pbr enable
 /etc/init.d/rpcd restart
 /etc/init.d/cron enable

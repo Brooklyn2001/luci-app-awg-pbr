@@ -74,6 +74,12 @@ sh -c "$(wget -qO- https://brooklyn2001.github.io/luci-app-awg-pbr/install.sh)"
 sh -c "$(wget -qO- https://brooklyn2001.github.io/luci-app-awg-pbr/uninstall.sh)"
 ```
 
+> **О зависимости от `dnsmasq-full`:** пакет требует `dnsmasq-full` (с поддержкой `nftset`) вместо базового `dnsmasq`, который стоит в OpenWrt по умолчанию. Пакеты `dnsmasq` и `dnsmasq-full` взаимно конфликтуют, поэтому при установке менеджер пакетов **сам заменит** `dnsmasq` на `dnsmasq-full`. Если всё же возникает ошибка конфликта файлов (редко на `opkg`), выполните вручную перед установкой пакета:
+> ```sh
+> opkg remove dnsmasq && opkg install dnsmasq-full
+> ```
+> После установки `awg-pbr` проверяет поддержку `nftset` и пишет предупреждение в системный журнал, если `dnsmasq-full` не на месте.
+
 ---
 
 ## Быстрый старт после установки
