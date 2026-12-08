@@ -115,8 +115,8 @@ jobs:
           cp -r artifacts/feed-ipk/* site/
           cp .github/install.sh .github/uninstall.sh site/
 
-      - uses: actions/configure-pages@v4
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - id: deployment
