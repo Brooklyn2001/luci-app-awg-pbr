@@ -12,6 +12,18 @@ NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
 LOG_FILE="/tmp/awg_pbr_update.log"
 PID_FILE="/tmp/awg_pbr_update.pid"
 
+# Приводит строку к чистому домену: убирает http(s)://, путь, порт, пробелы и комментарий #.
+normalize_domain_line() {
+  echo "$1" \
+    | sed -e 's/#.*//' \
+          -e 's|^[[:space:]]*||; s|[[:space:]]*$||' \
+          -e 's|^https\?://||' \
+          -e 's|/.*$||' \
+          -e 's|^[0-9.]*:[0-9]*||' \
+          -e 's|:[0-9]*$||' \
+          -e 's|^\.||'
+}
+
 case "$1" in
   list)
     json_init
@@ -107,7 +119,20 @@ case "$1" in
         input=$(cat)
         json_load "$input"
         json_get_var content content
-        printf "%s\n" "$content" | tr -d '\r' > "$CUSTOM_FILE"
+        # Нормализация: очищаем URL/пути/порты/комментарии, оставляем только валидные домены.
+        printf "%s\n" "$content" | tr -d '\r' \
+          | while IFS= read -r line; do
+              d=$(normalize_domain_line "$line")
+              [ -n "$d" ] && echo "$d"
+            done \
+          | grep -E '^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
+          | sort -u > "$CUSTOM_FILE.tmp"
+        if [ -s "$CUSTOM_FILE.tmp" ]; then
+          mv "$CUSTOM_FILE.tmp" "$CUSTOM_FILE"
+        else
+          rm -f "$CUSTOM_FILE.tmp"
+          : > "$CUSTOM_FILE"
+        fi
         out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
         json_init
         json_add_int "code" 0

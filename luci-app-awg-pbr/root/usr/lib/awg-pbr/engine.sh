@@ -6,6 +6,8 @@ LISTS_DIR="/etc/pbr_lists"
 DNSMASQ_OUT="/etc/dnsmasq.d/pbr_custom.conf"
 CIDR_OUT="${LISTS_DIR}/cdn_subnets.cidr"
 CUSTOM_FILE="${LISTS_DIR}/custom_list.txt"
+EXT_DOM_FILE="${LISTS_DIR}/ext_custom.txt"
+EXT_CIDR_FILE="${LISTS_DIR}/ext_custom.cidr"
 P="https:"
 
 mkdir -p "$LISTS_DIR" /etc/dnsmasq.d
@@ -73,13 +75,58 @@ apply_dnsmasq() {
 }
 
 apply_cidr_nft() {
-  if [ -s "$CIDR_OUT" ] && nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1; then
+  # Объединяем встроенные CIDR (Telegram/BGP) и внешние подписочные CIDR.
+  local combined="${LISTS_DIR}/.cidr_combined.tmp"
+  : > "$combined"
+  [ -f "$CIDR_OUT" ] && cat "$CIDR_OUT" >> "$combined"
+  [ -f "$EXT_CIDR_FILE" ] && cat "$EXT_CIDR_FILE" >> "$combined"
+  if [ -s "$combined" ] && nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1; then
     local elements
-    elements=$(tr '\n' ',' < "$CIDR_OUT" | sed 's/,$//')
+    elements=$(sort -u "$combined" | tr '\n' ',' | sed 's/,$//')
     printf "flush set inet fw4 %s\nadd element inet fw4 %s { %s }\n" \
       "$NFT_CIDR_SET" "$NFT_CIDR_SET" "$elements" | nft -f -
-    echo "[OK] Атомарно загружено $(wc -l < "$CIDR_OUT") подсетей в $NFT_CIDR_SET."
+    echo "[OK] Атомарно загружено $(wc -l < "$combined") подсетей в $NFT_CIDR_SET."
   fi
+  rm -f "$combined"
+}
+
+# Валидный домен: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'.
+DOMAIN_RE='^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
+# Валидный IPv4 CIDR.
+CIDR_RE='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
+
+# Загрузка одного внешнего подписочного URL. Содержимое классифицируется на домены и CIDR
+# и пишется с fail-safe (не затирает рабочий файл при сбое/пустом/невалидном ответе).
+fetch_url() {
+  local url="$1"
+  local tmp_dom="${LISTS_DIR}/.ext_dom.tmp"
+  local tmp_cidr="${LISTS_DIR}/.ext_cidr.tmp"
+  echo "Загрузка внешнего списка: $url"
+  if ! curl -4 -sSL --fail --max-time 45 --compressed "$url" -o /tmp/ext_list.raw; then
+    echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить список: $url"
+    return
+  fi
+  if [ ! -s /tmp/ext_list.raw ] || grep -qiE '<html|<!doctype' /tmp/ext_list.raw; then
+    echo "[ПРЕДУПРЕЖДЕНИЕ] Пустой или невалидный ответ от: $url"
+    return
+  fi
+
+  tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
+    | grep -E "$DOMAIN_RE" | sort -u > "$tmp_dom"
+  tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
+    | grep -E "$CIDR_RE" | sort -u > "$tmp_cidr"
+
+  if [ -s "$tmp_dom" ]; then
+    cat "$tmp_dom" >> "$EXT_DOM_FILE.tmp"
+  else
+    echo "[ПРЕДУПРЕЖДЕНИЕ] Из $url не извлечено валидных доменов."
+  fi
+  if [ -s "$tmp_cidr" ]; then
+    cat "$tmp_cidr" >> "$EXT_CIDR_FILE.tmp"
+  else
+    echo "[ПРЕДУПРЕЖДЕНИЕ] Из $url не извлечено валидных подсетей."
+  fi
+  rm -f /tmp/ext_list.raw "$tmp_dom" "$tmp_cidr"
 }
 
 fetch_all() {
@@ -116,9 +163,6 @@ fetch_all() {
 
   config_list_foreach lists group add_group
   config_list_foreach lists site add_site
-
-  # Валидная запись домена: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'.
-  DOMAIN_RE='^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
 
   if [ -s "$tmp_dom" ]; then
     tr -d '\r' < "$tmp_dom" | grep -vE '^\s*(#|$)' | sort -u > "${LISTS_DIR}/.opencck_auto.tmp"
@@ -160,6 +204,26 @@ fetch_all() {
   else
     rm -f "${tmp_cidr}.clean"
   fi
+
+  # 3. Сбор внешних URL-подписок (домены и CIDR, с fail-safe на каждый источник)
+  : > "${EXT_DOM_FILE}.tmp"
+  : > "${EXT_CIDR_FILE}.tmp"
+  config_list_foreach lists url fetch_url
+  if [ -s "${EXT_DOM_FILE}.tmp" ]; then
+    sort -u "${EXT_DOM_FILE}.tmp" > "$EXT_DOM_FILE"
+    echo "[OK] Внешние домены: $(wc -l < "$EXT_DOM_FILE") записей."
+  else
+    rm -f "${EXT_DOM_FILE}.tmp"
+  fi
+  if [ -s "${EXT_CIDR_FILE}.tmp" ]; then
+    sort -u "${EXT_CIDR_FILE}.tmp" > "$EXT_CIDR_FILE"
+    echo "[OK] Внешние подсети: $(wc -l < "$EXT_CIDR_FILE") записей."
+  else
+    rm -f "${EXT_CIDR_FILE}.tmp"
+  fi
+
+  # Применяем объединённый CIDR-набор (встроенные + внешние).
+  apply_cidr_nft
 
   apply_dnsmasq
   date "+%Y-%m-%d %H:%M:%S" > /tmp/awg_pbr_last_update

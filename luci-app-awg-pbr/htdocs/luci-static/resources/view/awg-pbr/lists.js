@@ -33,6 +33,13 @@ s.addremove = false;
 o = s.option(form.Flag, 'telegram_cidr', _('Загружать подсети Telegram (core.telegram.org)'));
 o.rmempty = false;
 
+s = m.section(form.NamedSection, 'lists', 'opencck', _('Внешние URL-листы (подписки)'));
+s.addremove = false;
+
+o = s.option(form.DynamicList, 'url', _('Ссылки на внешние списки'),
+_('Произвольные URL на списки доменов или CIDR (GitHub Raw, Gist, Antifilter и т.п.). Содержимое автоматически загружается при обновлении и проходится валидацией. Одна строка — одна ссылка.'));
+o.placeholder = 'https://raw.githubusercontent.com/.../list.txt';
+
 return m.render();
 }
 });
