@@ -37,7 +37,7 @@
 
 1. Добавьте публичный ключ подписи и репозиторий проекта:
    ```sh
-   wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.github.io/luci-app-awg-pbr//luci-app-awg-pbr/
+   wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.github.io/luci-app-awg-pbr/keys/awg-pbr-apk.pem
    echo "https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/apk/repositories.d/customfeeds.list
    ```
 2. Обновите списки пакетов и установите приложение:
@@ -49,7 +49,7 @@
 
 1. Добавьте публичный ключ и репозиторий проекта:
    ```sh
-   wget -O /tmp/awg-pbr-opkg.pub https://brooklyn2001.github.io/luci-app-awg-pbr/
+   wget -O /tmp/awg-pbr-opkg.pub https://brooklyn2001.github.io/luci-app-awg-pbr/keys/awg-pbr-opkg.pub
    mv /tmp/awg-pbr-opkg.pub "/etc/opkg/keys/\$(usign -F -p /tmp/awg-pbr-opkg.pub)"
    echo "src/gz awg_pbr https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/opkg/customfeeds.conf
    ```
@@ -59,6 +59,20 @@
    opkg remove dnsmasq && opkg install dnsmasq-full
    opkg install luci-app-awg-pbr
    ```
+
+### Вариант 3. Быстрая установка одной командой (рекомендуется)
+
+Скрипт `install.sh` сам определяет менеджер пакетов (`apk` на 25.x / `opkg` на 24.10), добавляет ключ подписи и feed, ставит `dnsmasq-full` и пакет:
+
+```sh
+sh -c "$(wget -qO- https://brooklyn2001.github.io/luci-app-awg-pbr/install.sh)"
+```
+
+Удаление пакета вместе с ключом и feed (`uninstall.sh`):
+
+```sh
+sh -c "$(wget -qO- https://brooklyn2001.github.io/luci-app-awg-pbr/uninstall.sh)"
+```
 
 ---
 
