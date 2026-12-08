@@ -9,15 +9,18 @@ var callRunUpdate = rpc.declare({ object: 'luci.awg-pbr', method: 'run_update' }
 var callCleanStubs = rpc.declare({ object: 'luci.awg-pbr', method: 'clean_stubs' });
 var callGetCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'get_custom' });
 var callSaveCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'save_custom', params: [ 'content' ] });
+var callHealth = rpc.declare({ object: 'luci.awg-pbr', method: 'health' });
+var callToggleOffload = rpc.declare({ object: 'luci.awg-pbr', method: 'toggle_offloading' });
 
 return view.extend({
 	load: function() {
-		return Promise.all([ callStatus(), callGetCustom() ]);
+		return Promise.all([ callStatus(), callGetCustom(), callHealth() ]);
 	},
 
 	render: function(data) {
 		var st = data.at(0) || {};
 		var custom = (data.at(1) && data.at(1).content) || '';
+		var h = data.at(2) || {};
 
 		var hsEl = E('span');
 		var domTotalEl = E('span');
@@ -104,8 +107,47 @@ return view.extend({
 			});
 		};
 
+		var healthBodyEl = E('tbody');
+		var healthIcon = function(ok) {
+			return E('span', { 'style': (ok ? 'color:#4caf50' : 'color:#f44336') + ';font-weight:bold;' }, ok ? '\u2713' : '\u2717');
+		};
+		var healthRow = function(label, ok, hint) {
+			healthBodyEl.appendChild(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td left' }, label),
+				E('td', { 'class': 'td left' }, [ healthIcon(ok), hint ? E('span', { 'style': 'color:#888;' }, ' — ' + hint) : null ])
+			]));
+		};
+		var offloadBtn = E('button', { 'class': 'btn cbi-button-action' }, _('Отключить Flow Offloading'));
+		var handleToggleOffload = function() {
+			callToggleOffload().then(function(res) {
+				ui.addNotification(null, E('p', res.output || _('Flow Offloading отключен')));
+				callHealth().then(renderHealth);
+			});
+		};
+		offloadBtn.addEventListener('click', handleToggleOffload);
+
+		var renderHealth = function(hh) {
+			while (healthBodyEl.firstChild)
+				healthBodyEl.removeChild(healthBodyEl.firstChild);
+			healthRow(_('dnsmasq-full с nftset'), !!hh.dnsmasq_nftset, hh.dnsmasq_nftset ? _('поддерживает nftset') : _('установите dnsmasq-full'));
+			healthRow(_('Сервис pbr'), !!hh.pbr_running, hh.pbr_running ? _('запущен') : _('не запущен'));
+			healthRow(_('VPN-интерфейс ' + (hh.interface || 'AWG1')), !!hh.iface_up, hh.iface_up ? _('поднят') : _('не найден'));
+			healthRow(_('Flow Offloading'), !hh.offloading, hh.offloading ? _('включён — отключите') : _('выключен'));
+			healthRow(_('DoH через VPN (127.0.0.1:5053)'), !!hh.doh_vpn, hh.doh_vpn ? _('отвечает') : _('недоступен'));
+			healthRow(_('DoH через WAN (127.0.0.1:5054)'), !!hh.doh_wan, hh.doh_wan ? _('отвечает') : _('недоступен'));
+			healthRow(_('nft-набор доменов'), !!hh.nft_dom_set, hh.nft_dom_set ? _('существует') : _('отсутствует'));
+			healthRow(_('nft-набор подсетей'), !!hh.nft_cidr_set, hh.nft_cidr_set ? _('существует') : _('отсутствует'));
+		};
+
+		renderHealth(h);
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', _('AWG Split Routing — Статус и управление')),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', _('Диагностика окружения (Health Check)')),
+				E('table', { 'class': 'table' }, healthBodyEl),
+				E('div', { 'style': 'margin-top:10px;' }, [ offloadBtn ])
+			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Состояние маршрутизации')),
 				nftWarnEl,

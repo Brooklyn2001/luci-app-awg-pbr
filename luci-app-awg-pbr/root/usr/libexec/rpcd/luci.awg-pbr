@@ -26,6 +26,10 @@ case "$1" in
     json_add_object "save_custom"
       json_add_string "content" "string"
     json_close_object
+    json_add_object "health"
+    json_close_object
+    json_add_object "toggle_offloading"
+    json_close_object
     json_dump
     ;;
   call)
@@ -105,6 +109,47 @@ case "$1" in
         json_init
         json_add_int "code" 0
         json_add_string "output" "$out"
+        json_dump
+        ;;
+      health)
+        # dnsmasq-full с поддержкой nftset
+        dnsmasq -v 2>/dev/null | grep -qi nftset && dnsmasq_nftset=1 || dnsmasq_nftset=0
+        # flow offloading (1 = включён = плохо)
+        offloading=0
+        [ "$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] && offloading=1
+        [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ] && offloading=1
+        # сервис pbr
+        /etc/init.d/pbr enabled 2>/dev/null && pbr_running=1 || pbr_running=0
+        # интерфейс VPN
+        ip link show dev "$IFACE" >/dev/null 2>&1 && iface_up=1 || iface_up=0
+        # локальные DoH-инстансы
+        (exec 3<>/dev/tcp/127.0.0.1/5053) 2>/dev/null && doh_vpn=1 || doh_vpn=0
+        (exec 3<>/dev/tcp/127.0.0.1/5054) 2>/dev/null && doh_wan=1 || doh_wan=0
+        # nft-наборы pbr
+        nft_dom=0; nft_cidr=0
+        nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1 && nft_dom=1
+        nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1 && nft_cidr=1
+
+        json_init
+        json_add_string "interface" "$IFACE"
+        json_add_int "dnsmasq_nftset" "$dnsmasq_nftset"
+        json_add_int "pbr_running" "$pbr_running"
+        json_add_int "iface_up" "$iface_up"
+        json_add_int "offloading" "$offloading"
+        json_add_int "doh_vpn" "$doh_vpn"
+        json_add_int "doh_wan" "$doh_wan"
+        json_add_int "nft_dom_set" "$nft_dom"
+        json_add_int "nft_cidr_set" "$nft_cidr"
+        json_dump
+        ;;
+      toggle_offloading)
+        uci set firewall.@defaults[0].flow_offloading='0'
+        uci set firewall.@defaults[0].flow_offloading_hw='0'
+        uci commit firewall
+        /etc/init.d/firewall reload >/dev/null 2>&1
+        json_init
+        json_add_int "code" 0
+        json_add_string "output" "Flow Offloading отключен (software и hardware)."
         json_dump
         ;;
     esac
