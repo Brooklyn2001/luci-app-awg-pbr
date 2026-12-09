@@ -1,2 +1,7 @@
 # Shell-скрипты пакета всегда должны иметь LF (иначе ломается POSIX sh / bash-синтаксис)
 *.sh text eol=lf
+# rpcd/init.d/uci-defaults скрипты и Makefile без расширения .sh — тоже LF
+luci-app-awg-pbr/Makefile text eol=lf
+luci-app-awg-pbr/root/etc/init.d/awg-pbr text eol=lf
+luci-app-awg-pbr/root/etc/uci-defaults/99-awg-pbr text eol=lf
+luci-app-awg-pbr/root/usr/libexec/rpcd/luci.awg-pbr text eol=lf
