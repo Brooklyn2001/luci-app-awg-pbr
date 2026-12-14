@@ -2,6 +2,7 @@
 .mimocode/
 mimocode.json
 .cron-lock
+.mcp.json
 
 # Рабочие заметки (не входят в пакет)
 AGENTS.md
