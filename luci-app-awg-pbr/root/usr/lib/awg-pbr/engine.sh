@@ -95,6 +95,42 @@ DOMAIN_RE='^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
 # Валидный IPv4 CIDR.
 CIDR_RE='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
 
+# Собственный трафик роутера pbr не маркирует (политики работают в PREROUTING),
+# поэтому на время обновления направляем его в туннель сами:
+# ip rule from <IP туннеля> -> таблица с default dev <туннель>.
+# Таблица/префикс правила фиксированные, вне диапазона pbr (201+) и mwan3.
+UPDATE_RT_TABLE=300
+UPDATE_RULE_PREF=30000
+VPN_SRC_IP=""
+
+setup_vpn_route() {
+  VPN_SRC_IP=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
+  if [ -z "$VPN_SRC_IP" ]; then
+    echo "[ВНИМАНИЕ] Интерфейс $IFACE недоступен или без IPv4-адреса — списки будут загружены напрямую через WAN."
+    return 0
+  fi
+  ip rule del pref "$UPDATE_RULE_PREF" 2>/dev/null
+  ip route replace default dev "$IFACE" table "$UPDATE_RT_TABLE"
+  ip rule add from "$VPN_SRC_IP" table "$UPDATE_RT_TABLE" pref "$UPDATE_RULE_PREF"
+  echo "[OK] Обновление списков пойдёт через VPN ($IFACE, $VPN_SRC_IP)."
+}
+
+teardown_vpn_route() {
+  [ -n "$VPN_SRC_IP" ] || return 0
+  ip rule del pref "$UPDATE_RULE_PREF" 2>/dev/null
+  ip route flush table "$UPDATE_RT_TABLE" 2>/dev/null
+}
+
+# curl для загрузок: привязка к IP-адресу туннеля, а не к имени устройства —
+# SO_BINDTODEVICE не задаёт source-адрес, и правило ip rule from ... не сматчится.
+fetch_curl() {
+  if [ -n "$VPN_SRC_IP" ]; then
+    curl -4 --interface "$VPN_SRC_IP" "$@"
+  else
+    curl -4 "$@"
+  fi
+}
+
 # Загрузка одного внешнего подписочного URL. Содержимое классифицируется на домены и CIDR
 # и пишется с fail-safe (не затирает рабочий файл при сбое/пустом/невалидном ответе).
 fetch_url() {
@@ -102,7 +138,7 @@ fetch_url() {
   local tmp_dom="${LISTS_DIR}/.ext_dom.tmp"
   local tmp_cidr="${LISTS_DIR}/.ext_cidr.tmp"
   echo "Загрузка внешнего списка: $url"
-  if ! curl -4 -sSL --fail --max-time 45 --compressed "$url" -o /tmp/ext_list.raw; then
+  if ! fetch_curl -sSL --fail --max-time 45 --compressed "$url" -o /tmp/ext_list.raw; then
     echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить список: $url"
     return
   fi
@@ -140,6 +176,8 @@ fetch_all() {
   check_offloading
   check_dnsmasq
   check_nft_sets
+  setup_vpn_route
+  trap teardown_vpn_route EXIT
 
   # 1. Загрузка доменов с OpenCCK
   local tmp_dom="/tmp/opencck_domains.tmp"
@@ -149,7 +187,7 @@ fetch_all() {
 
   fetch_item() {
     local param="$1"
-    if curl -4 -sSLG --fail --max-time 30 --compressed --interface "$IFACE" --data "format=text" --data "data=domains" --data "wildcard=1" --data "$param" "${P}//iplist.opencck.org" -o "$tmp_part"; then
+    if fetch_curl -sSLG --fail --max-time 30 --compressed --data "format=text" --data "data=domains" --data "wildcard=1" --data "$param" "${P}//iplist.opencck.org" -o "$tmp_part"; then
       if [ -s "$tmp_part" ] && ! grep -qiE '<html|<!doctype' "$tmp_part"; then
         cat "$tmp_part" >> "$tmp_dom"
         echo "" >> "$tmp_dom"
@@ -185,13 +223,13 @@ fetch_all() {
 
   if [ "$TG_CIDR" = "1" ]; then
     echo "Загрузка CIDR Telegram..."
-    curl -4 -sSL --fail --max-time 30 --interface "$IFACE" "${P}//core.telegram.org/resources/cidr.txt" | grep -v ':' >> "$tmp_cidr" || true
+    fetch_curl -sSL --fail --max-time 30 "${P}//core.telegram.org/resources/cidr.txt" | grep -v ':' >> "$tmp_cidr" || true
   fi
 
   fetch_asn() {
     local asn="$1"
     echo "Загрузка BGP CIDR для $asn..."
-    curl -4 -sSLG --fail --max-time 45 --compressed --interface "$IFACE" --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' >> "$tmp_cidr" || true
+    fetch_curl -sSLG --fail --max-time 45 --compressed --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' >> "$tmp_cidr" || true
   }
   config_list_foreach cidr asn fetch_asn
 
