@@ -21,6 +21,10 @@ config_get IFACE global interface "AWG1"
 config_get DOH_PORT global doh_port "5053"
 config_get TG_CIDR global telegram_cidr "1"
 config_get STUB_PREFIXES global stub_prefixes "188.186."
+config_get CRON_MODE global cron_mode ""
+config_get CRON_TIME global cron_time "04:30"
+config_get CRON_WEEKDAY global cron_weekday "0"
+config_get CRON_SCHEDULE global cron_schedule "30 4 * * *"
 
 NFT_DOM_SET="pbr_${IFACE}_4_dst_ip_user"
 NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
@@ -317,9 +321,52 @@ clean_stubs() {
   echo "Удалено IP-заглушек провайдера: $count"
 }
 
+# Синхронизация задачи автообновления в /etc/crontabs/root (перезаписывается только своя строка).
+# Режимы: off / 6h / daily / weekly; если cron_mode не задан (старые установки) — legacy cron_schedule.
+sync_cron() {
+  local expr="" hour minute
+  case "$CRON_MODE" in
+    off) ;;
+    6h) expr="0 */6 * * *" ;;
+    daily|weekly)
+      hour=${CRON_TIME%:*}
+      minute=${CRON_TIME#*:}
+      case "$hour" in ''|*[!0-9]*) hour=4 ;; esac
+      case "$minute" in ''|*[!0-9]*) minute=30 ;; esac
+      # expr намеренно: нормализует ведущие нули ("04" -> 4) как десятичные,
+      # тогда как арифметика shell трактует их как восьмеричные.
+      # shellcheck disable=SC2003
+      hour=$(expr "$hour" + 0)
+      # shellcheck disable=SC2003
+      minute=$(expr "$minute" + 0)
+      [ "$hour" -gt 23 ] && hour=4
+      [ "$minute" -gt 59 ] && minute=30
+      if [ "$CRON_MODE" = "weekly" ]; then
+        case "$CRON_WEEKDAY" in [0-6]) ;; *) CRON_WEEKDAY=0 ;; esac
+        expr="$minute $hour * * $CRON_WEEKDAY"
+      else
+        expr="$minute $hour * * *"
+      fi
+      ;;
+    *) expr="$CRON_SCHEDULE" ;;
+  esac
+
+  local cron_file="/etc/crontabs/root" tmp_cron="/tmp/crontabs_root.tmp"
+  mkdir -p /etc/crontabs
+  grep -v '/usr/lib/awg-pbr/engine.sh' "$cron_file" 2>/dev/null > "$tmp_cron"
+  [ -n "$expr" ] && printf '%s /usr/lib/awg-pbr/engine.sh update >/dev/null 2>&1\n' "$expr" >> "$tmp_cron"
+  if cmp -s "$tmp_cron" "$cron_file" 2>/dev/null; then
+    rm -f "$tmp_cron"
+  else
+    mv "$tmp_cron" "$cron_file"
+    /etc/init.d/cron restart >/dev/null 2>&1
+    echo "[OK] Расписание автообновления: ${expr:-выключено}."
+  fi
+}
+
 case "$1" in
   update) fetch_all ;;
-  apply)  check_offloading; check_dnsmasq; check_nft_sets; apply_dnsmasq; apply_cidr_nft ;;
+  apply)  check_offloading; check_dnsmasq; check_nft_sets; sync_cron; apply_dnsmasq; apply_cidr_nft ;;
   clean)  clean_stubs ;;
   *)      echo "Usage: $0 {update|apply|clean}"; exit 1 ;;
 esac

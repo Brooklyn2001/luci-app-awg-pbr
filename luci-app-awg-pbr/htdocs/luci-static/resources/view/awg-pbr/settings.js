@@ -32,9 +32,33 @@ o.datatype = 'port';
 o.default = '5054';
 o.rmempty = false;
 
-o = s.option(form.Value, 'cron_schedule', _('Расписание Cron'),
-_('Формат crontab (по умолчанию 30 4 * * * — каждый день в 04:30).'));
-o.default = '30 4 * * *';
+o = s.option(form.ListValue, 'cron_mode', _('Расписание автообновления'));
+o.value('off', _('Выключено'));
+o.value('6h', _('Каждые 6 часов'));
+o.value('daily', _('Ежедневно'));
+o.value('weekly', _('Еженедельно'));
+o.default = 'daily';
+o.rmempty = false;
+
+o = s.option(form.Value, 'cron_time', _('Время обновления'),
+_('Час:минута для ежедневного и еженедельного режимов (по умолчанию 04:30).'));
+o.default = '04:30';
+o.validate = function(section, value) {
+return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(value) || _('Ожидается формат ЧЧ:ММ, например 04:30');
+};
+o.depends('cron_mode', 'daily');
+o.depends('cron_mode', 'weekly');
+
+o = s.option(form.ListValue, 'cron_weekday', _('День недели'));
+o.value('1', _('Понедельник'));
+o.value('2', _('Вторник'));
+o.value('3', _('Среда'));
+o.value('4', _('Четверг'));
+o.value('5', _('Пятница'));
+o.value('6', _('Суббота'));
+o.value('0', _('Воскресенье'));
+o.default = '0';
+o.depends('cron_mode', 'weekly');
 
 return m.render();
 }
