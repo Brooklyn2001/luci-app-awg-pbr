@@ -26,6 +26,12 @@ o.datatype = 'port';
 o.default = '5053';
 o.rmempty = false;
 
+o = s.option(form.Value, 'doh_port_wan', _('Локальный порт DoH (через WAN)'),
+_('Порт второго экземпляра https-dns-proxy, работающего напрямую через WAN (по умолчанию 5054). Используется в диагностике Health Check.'));
+o.datatype = 'port';
+o.default = '5054';
+o.rmempty = false;
+
 o = s.option(form.Value, 'cron_schedule', _('Расписание Cron'),
 _('Формат crontab (по умолчанию 30 4 * * * — каждый день в 04:30).'));
 o.default = '30 4 * * *';

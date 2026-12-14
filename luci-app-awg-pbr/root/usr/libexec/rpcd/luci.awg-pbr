@@ -5,12 +5,27 @@
 
 config_load awg-pbr
 config_get IFACE global interface "AWG1"
+config_get DOH_PORT global doh_port "5053"
+config_get DOH_PORT_WAN global doh_port_wan "5054"
+# UCI может быть отредактирован вручную в обход datatype 'port' — защищаем printf '%04X'.
+case "$DOH_PORT" in ''|*[!0-9]*) DOH_PORT=5053 ;; esac
+case "$DOH_PORT_WAN" in ''|*[!0-9]*) DOH_PORT_WAN=5054 ;; esac
 
 CUSTOM_FILE="/etc/pbr_lists/custom_list.txt"
 NFT_DOM_SET="pbr_${IFACE}_4_dst_ip_user"
 NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
 LOG_FILE="/tmp/awg_pbr_update.log"
 PID_FILE="/tmp/awg_pbr_update.pid"
+
+# LISTEN-сокет на порту (hex) в /proc/net/tcp{,6}: состояние 0A и порт в local-адресе.
+# В отличие от grep ':PORT ' не матчит remote-порт и не-LISTEN состояния.
+doh_listen() {
+  local hex
+  hex=$(printf '%04X' "$1")
+  set -- /proc/net/tcp
+  [ -f /proc/net/tcp6 ] && set -- "$@" /proc/net/tcp6
+  awk -v p=":$hex" '$2 ~ p"$" && $4 == "0A" { f = 1; exit } END { exit !f }' "$@"
+}
 
 # Приводит строку к чистому домену: убирает http(s)://, путь, порт, пробелы и комментарий #.
 normalize_domain_line() {
@@ -150,11 +165,11 @@ case "$1" in
         /etc/init.d/pbr enabled 2>/dev/null && pbr_running=1 || pbr_running=0
         # интерфейс VPN
         ip link show dev "$IFACE" >/dev/null 2>&1 && iface_up=1 || iface_up=0
-        # локальные DoH-инстансы: LISTEN-сокет 127.0.0.1:5053 (0x13BD) / 5054 (0x13BE) в /proc/net/tcp.
-        # (/dev/tcp — bashism не работает в ash; curl собран без протокола telnet; busybox nc без -z — оба непригодны)
+        # локальные DoH-инстансы: LISTEN на настроенных портах (doh_port / doh_port_wan),
+        # IPv4 и IPv6 (/dev/tcp — bashism; curl без telnet; busybox nc без -z — непригодны)
         doh_vpn=0; doh_wan=0
-        grep -q ':13BD ' /proc/net/tcp && doh_vpn=1
-        grep -q ':13BE ' /proc/net/tcp && doh_wan=1
+        doh_listen "$DOH_PORT" && doh_vpn=1
+        doh_listen "$DOH_PORT_WAN" && doh_wan=1
         # nft-наборы pbr
         nft_dom=0; nft_cidr=0
         nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1 && nft_dom=1
@@ -168,6 +183,8 @@ case "$1" in
         json_add_int "offloading" "$offloading"
         json_add_int "doh_vpn" "$doh_vpn"
         json_add_int "doh_wan" "$doh_wan"
+        json_add_int "doh_port" "$DOH_PORT"
+        json_add_int "doh_port_wan" "$DOH_PORT_WAN"
         json_add_int "nft_dom_set" "$nft_dom"
         json_add_int "nft_cidr_set" "$nft_cidr"
         json_dump
