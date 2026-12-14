@@ -62,6 +62,12 @@ case "$1" in
     json_add_object "test_domain"
       json_add_string "domain" "string"
     json_close_object
+    json_add_object "export_config"
+    json_close_object
+    json_add_object "import_config"
+      json_add_string "uci" "string"
+      json_add_string "custom_list" "string"
+    json_close_object
     json_dump
     ;;
   call)
@@ -258,6 +264,60 @@ case "$1" in
         json_add_string "resolved_ips" "$(echo "$resolved_ips" | xargs)"
         json_add_string "in_nftset" "$(echo "$in_nft" | xargs)"
         json_add_string "route" "$route_info"
+        json_dump
+        ;;
+      export_config)
+        uci_data=$(cat /etc/config/awg-pbr 2>/dev/null || true)
+        custom_data=$(cat "$CUSTOM_FILE" 2>/dev/null || true)
+        json_init
+        json_add_int "version" 1
+        json_add_string "uci" "$uci_data"
+        json_add_string "custom_list" "$custom_data"
+        json_dump
+        ;;
+      import_config)
+        input=$(cat)
+        json_load "$input"
+        json_get_var uci_data uci
+        json_get_var custom_data custom_list
+
+        # Валидация UCI в изолированной директории до замены рабочего конфига.
+        check_dir=$(mktemp -d /tmp/awg_import.XXXXXX)
+        printf '%s\n' "$uci_data" > "$check_dir/awg-pbr"
+        if ! uci -c "$check_dir" show awg-pbr >/dev/null 2>&1 || \
+           ! uci -c "$check_dir" get awg-pbr.global >/dev/null 2>&1; then
+          rm -rf "$check_dir"
+          json_init
+          json_add_int "code" 1
+          json_add_string "output" "[ОШИБКА] Импортируемый конфиг невалиден (синтаксис UCI или отсутствует секция global); текущий конфиг не тронут."
+          json_dump
+          exit 0
+        fi
+        rm -rf "$check_dir"
+
+        printf '%s\n' "$uci_data" > /etc/config/awg-pbr.tmp
+        mv /etc/config/awg-pbr.tmp /etc/config/awg-pbr
+
+        # Пользовательский список — та же нормализация, что в save_custom.
+        printf "%s\n" "$custom_data" | tr -d '\r' \
+          | while IFS= read -r line; do
+              d=$(normalize_domain_line "$line")
+              [ -n "$d" ] && echo "$d"
+            done \
+          | grep -E '^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
+          | sort -u > "$CUSTOM_FILE.tmp"
+        if [ -s "$CUSTOM_FILE.tmp" ]; then
+          mv "$CUSTOM_FILE.tmp" "$CUSTOM_FILE"
+        else
+          rm -f "$CUSTOM_FILE.tmp"
+          : > "$CUSTOM_FILE"
+        fi
+
+        out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
+        json_init
+        json_add_int "code" 0
+        json_add_string "output" "Конфигурация импортирована и применена.
+$out"
         json_dump
         ;;
     esac

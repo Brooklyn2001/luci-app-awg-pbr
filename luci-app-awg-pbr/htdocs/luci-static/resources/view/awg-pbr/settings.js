@@ -1,7 +1,12 @@
 'use strict';
 'require view';
 'require form';
+'require rpc';
+'require ui';
 'require tools.widgets as widgets';
+
+var callExportConfig = rpc.declare({ object: 'luci.awg-pbr', method: 'export_config' });
+var callImportConfig = rpc.declare({ object: 'luci.awg-pbr', method: 'import_config', params: [ 'uci', 'custom_list' ] });
 
 return view.extend({
 render: function() {
@@ -60,6 +65,63 @@ o.value('0', _('Воскресенье'));
 o.default = '0';
 o.depends('cron_mode', 'weekly');
 
-return m.render();
+return m.render().then(function(node) {
+var exportBtn = E('button', { 'class': 'btn cbi-button-action' }, _('Экспорт конфигурации'));
+exportBtn.addEventListener('click', function() {
+callExportConfig().then(function(res) {
+var blob = new Blob([ JSON.stringify(res, null, 2) ], { type: 'application/json' });
+var a = E('a', { 'href': URL.createObjectURL(blob), 'download': 'awg-pbr-config.json' });
+document.body.appendChild(a);
+a.click();
+a.remove();
+URL.revokeObjectURL(a.href);
+});
+});
+
+var fileInput = E('input', { 'type': 'file', 'accept': '.json,application/json', 'style': 'display:none;' });
+var importBtn = E('button', { 'class': 'btn cbi-button-neutral' }, _('Импорт конфигурации'));
+importBtn.addEventListener('click', function() { fileInput.click(); });
+fileInput.addEventListener('change', function() {
+var f = fileInput.files[0];
+fileInput.value = '';
+if (!f)
+return;
+var reader = new FileReader();
+reader.onload = function() {
+var data;
+try { data = JSON.parse(reader.result); }
+catch (e) {
+ui.addNotification(null, E('p', _('Файл не является корректным JSON')));
+return;
+}
+if (!data || typeof data.uci !== 'string') {
+ui.addNotification(null, E('p', _('В файле нет поля uci — это не экспорт AWG Split Routing')));
+return;
+}
+ui.showModal(_('Импорт конфигурации'), [
+E('p', _('Текущие настройки AWG Split Routing и пользовательский список доменов будут заменены содержимым файла. Продолжить?')),
+E('div', { 'class': 'right' }, [
+E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Отмена')),
+' ',
+E('button', { 'class': 'btn cbi-button-positive', 'click': function() {
+ui.hideModal();
+callImportConfig(data.uci, data.custom_list || '').then(function(res) {
+ui.addNotification(null, E('p', res.output || _('Импорт завершён')));
+setTimeout(function() { location.reload(); }, 2000);
+});
+} }, _('Импортировать'))
+])
+]);
+};
+reader.readAsText(f);
+});
+
+node.appendChild(E('div', { 'class': 'cbi-section' }, [
+E('h3', _('Экспорт / импорт конфигурации')),
+E('div', { 'class': 'cbi-section-descr' }, _('Резервная копия настроек и пользовательского списка доменов (JSON) для быстрого переноса при перепрошивке роутера.')),
+E('div', { 'style': 'display:flex; gap:10px;' }, [ exportBtn, importBtn, fileInput ])
+]));
+return node;
+});
 }
 });

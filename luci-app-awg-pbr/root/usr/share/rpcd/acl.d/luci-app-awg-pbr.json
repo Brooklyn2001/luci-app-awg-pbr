@@ -3,13 +3,13 @@
 "description": "Grant access to AWG PBR Split Routing management",
 "read": {
 "ubus": {
-"luci.awg-pbr": [ "status", "get_custom", "health", "test_domain" ]
+"luci.awg-pbr": [ "status", "get_custom", "health", "test_domain", "export_config" ]
 },
 "uci": [ "awg-pbr", "network" ]
 },
 "write": {
 "ubus": {
-"luci.awg-pbr": [ "run_update", "clean_stubs", "save_custom", "toggle_offloading" ]
+"luci.awg-pbr": [ "run_update", "clean_stubs", "save_custom", "toggle_offloading", "import_config" ]
 },
 "uci": [ "awg-pbr", "firewall" ]
 }
