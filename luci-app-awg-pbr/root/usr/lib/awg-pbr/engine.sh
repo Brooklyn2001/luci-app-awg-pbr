@@ -167,7 +167,9 @@ apply_dnsmasq() {
   fi
 
   mv "$tmp_conf" "$DNSMASQ_OUT"
-  /etc/init.d/dnsmasq reload >/dev/null 2>&1
+  # Именно restart: reload (SIGHUP) не перечитывает conf-dir — procd перезапускает
+  # dnsmasq только при изменении UCI-конфига, а наш файл в /etc/dnsmasq.d/.
+  /etc/init.d/dnsmasq restart >/dev/null 2>&1
   echo "[OK] Конфигурация dnsmasq успешно применена."
 }
 

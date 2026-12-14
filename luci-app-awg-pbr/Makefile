@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-awg-pbr
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 
 LUCI_TITLE:=LuCI support for AmneziaWG + PBR Split Routing
 LUCI_DESCRIPTION:=Web interface and automation engine for split tunneling via AmneziaWG, PBR, dnsmasq-full and DoH.
@@ -66,7 +66,7 @@ for sec in $$(uci -q show pbr 2>/dev/null | sed -n 's/^pbr\.\([^=]*\)=policy$$/\
 done
 uci commit pbr 2>/dev/null
 /etc/init.d/pbr restart >/dev/null 2>&1
-/etc/init.d/dnsmasq reload >/dev/null 2>&1
+/etc/init.d/dnsmasq restart >/dev/null 2>&1
 exit 0
 endef
 
