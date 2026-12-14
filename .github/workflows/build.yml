@@ -10,6 +10,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: write
 
 jobs:
   build-apk:
@@ -114,6 +115,16 @@ jobs:
           cp -r artifacts/feed-apk/* site/
           cp -r artifacts/feed-ipk/* site/
           cp .github/install.sh .github/uninstall.sh site/
+
+      # При re-run job артефакт github-pages прошлой попытки остаётся в запуске,
+      # и deploy-pages падает с "Multiple artifacts named github-pages". Удаляем старые.
+      - name: Remove stale github-pages artifacts (re-run safety)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '.artifacts[] | select(.name=="github-pages") | .id' \
+            | xargs -r -I{} gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/{}"
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
