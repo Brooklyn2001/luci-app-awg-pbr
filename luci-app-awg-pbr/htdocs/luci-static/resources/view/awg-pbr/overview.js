@@ -27,6 +27,12 @@ return view.extend({
 		var lastUpdEl = E('span');
 		var runningBadgeEl = E('span', { 'style': 'color:#ff9800;font-weight:bold;margin-left:8px;' });
 		var nftWarnEl = E('div', { 'style': 'display:none; margin:8px 0 0; padding:8px 10px; border:1px solid #f44336; border-radius:4px; color:#f44336; font-weight:bold; background:rgba(244,67,54,0.06);' });
+		var progressBarEl = E('div', { 'style': 'height:8px; width:0; background:#4caf50; border-radius:4px; transition:width .3s;' });
+		var progressLabelEl = E('div', { 'style': 'margin-top:4px; color:#888;' });
+		var progressWrapEl = E('div', { 'style': 'display:none; margin:8px 0 0;' }, [
+			E('div', { 'style': 'background:rgba(128,128,128,0.2); border-radius:4px; overflow:hidden;' }, progressBarEl),
+			progressLabelEl
+		]);
 		var logPreEl = E('pre', {
 			'style': 'white-space:pre-wrap; background:rgba(128,128,128,0.15); border:1px solid rgba(128,128,128,0.3); padding:10px; border-radius:4px;'
 		});
@@ -48,6 +54,15 @@ return view.extend({
 			cidrNetsEl.textContent = String(s.cidr_subnets || 0);
 			lastUpdEl.textContent = s.last_update || _('Никогда');
 			runningBadgeEl.textContent = s.is_running ? _('(Выполняется обновление...)') : '';
+
+			if (s.is_running && s.progress_total > 0) {
+				progressBarEl.style.width = Math.round(100 * (s.progress_stage || 0) / s.progress_total) + '%';
+				progressLabelEl.textContent = '[' + s.progress_stage + '/' + s.progress_total + '] ' + (s.progress_label || '');
+				progressWrapEl.style.display = '';
+			}
+			else {
+				progressWrapEl.style.display = 'none';
+			}
 
 			var missing = [];
 			if (s.nft_dom_set === 0)
@@ -139,6 +154,7 @@ return view.extend({
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Состояние маршрутизации')),
 				nftWarnEl,
+				progressWrapEl,
 				E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left', 'width': '35%' }, _('Интерфейс VPN')),

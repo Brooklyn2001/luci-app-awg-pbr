@@ -87,6 +87,18 @@ case "$1" in
         fi
         last_log=$(cat "$LOG_FILE" 2>/dev/null || true)
 
+        # Прогресс обновления: файл "N/T название" пишет engine.sh (set_stage).
+        progress=$(cat /tmp/awg_pbr_progress 2>/dev/null || true)
+        p_stage=0; p_total=0; p_label=""
+        if [ -n "$progress" ]; then
+          p_stage=${progress%%/*}
+          p_rest=${progress#*/}
+          p_total=${p_rest%% *}
+          p_label=${p_rest#* }
+          case "$p_stage" in *[!0-9]*|'') p_stage=0 ;; esac
+          case "$p_total" in *[!0-9]*|'') p_total=0 ;; esac
+        fi
+
         json_init
         json_add_string "interface" "$IFACE"
         json_add_int "handshake_age" "$hs_age"
@@ -98,6 +110,9 @@ case "$1" in
         json_add_string "last_update" "$last_upd"
         json_add_int "is_running" "$is_running"
         json_add_string "last_log" "$last_log"
+        json_add_int "progress_stage" "$p_stage"
+        json_add_int "progress_total" "$p_total"
+        json_add_string "progress_label" "$p_label"
         json_dump
         ;;
       run_update)

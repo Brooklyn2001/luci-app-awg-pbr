@@ -9,6 +9,7 @@ CIDR_OUT="${LISTS_DIR}/cdn_subnets.cidr"
 CUSTOM_FILE="${LISTS_DIR}/custom_list.txt"
 EXT_DOM_FILE="${LISTS_DIR}/ext_custom.txt"
 EXT_CIDR_FILE="${LISTS_DIR}/ext_custom.cidr"
+PROGRESS_FILE="/tmp/awg_pbr_progress"
 P="https:"
 
 mkdir -p "$LISTS_DIR" /etc/dnsmasq.d
@@ -166,6 +167,13 @@ fetch_url() {
   rm -f /tmp/ext_list.raw "$tmp_dom" "$tmp_cidr"
 }
 
+# Этап обновления для прогресс-бара в LuCI: атомарная запись файла + строка в лог.
+set_stage() {
+  printf '%s/4 %s\n' "$1" "$2" > "${PROGRESS_FILE}.tmp"
+  mv "${PROGRESS_FILE}.tmp" "$PROGRESS_FILE"
+  echo "[$1/4] $2"
+}
+
 fetch_all() {
   exec 9>/tmp/awg-pbr.lock
   if ! flock -n 9; then
@@ -178,13 +186,13 @@ fetch_all() {
   check_dnsmasq
   check_nft_sets
   setup_vpn_route
-  trap teardown_vpn_route EXIT
+  trap 'teardown_vpn_route; rm -f "$PROGRESS_FILE"' EXIT
 
   # 1. Загрузка доменов с OpenCCK
   local tmp_dom="/tmp/opencck_domains.tmp"
   local tmp_part="/tmp/opencck_part.tmp"
   : > "$tmp_dom"
-  echo "Загрузка доменов с OpenCCK..."
+  set_stage 1 "Загрузка доменов OpenCCK"
 
   fetch_item() {
     local param="$1"
@@ -219,6 +227,7 @@ fetch_all() {
   rm -f "$tmp_dom"
 
   # 2. Загрузка CIDR-подсетей (Telegram + BGP ASN)
+  set_stage 2 "Загрузка CIDR Telegram и BGP"
   local tmp_cidr="/tmp/cdn_subnets.tmp"
   : > "$tmp_cidr"
 
@@ -269,6 +278,7 @@ fetch_all() {
   fi
 
   # 3. Сбор внешних URL-подписок (домены и CIDR, с fail-safe на каждый источник)
+  set_stage 3 "Загрузка внешних URL-подписок"
   : > "${EXT_DOM_FILE}.tmp"
   : > "${EXT_CIDR_FILE}.tmp"
   config_list_foreach lists url fetch_url
@@ -286,6 +296,7 @@ fetch_all() {
   fi
 
   # Применяем объединённый CIDR-набор (встроенные + внешние).
+  set_stage 4 "Применение dnsmasq и nftables"
   apply_cidr_nft
 
   apply_dnsmasq
