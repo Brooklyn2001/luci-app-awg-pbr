@@ -88,7 +88,6 @@ write_custom_file() {
         [ -n "$d" ] && echo "$d"
       done \
     | grep -E "$DOMAIN_RE" \
-    | sed 's/^\.//' \
     | sort -u > "${cf}.tmp"
   if [ -s "${cf}.tmp" ]; then
     mv "${cf}.tmp" "$cf"
@@ -312,7 +311,9 @@ case "$1" in
         d="$domain"
         while [ -n "$d" ]; do
           for iface in $IFACES; do
-            if grep -qx "$d" "/etc/pbr_lists/${iface}"/*.txt 2>/dev/null; then
+            # TLD-зоны хранятся с ведущей точкой (.ua) — матчим обе формы.
+            if grep -qx "$d" "/etc/pbr_lists/${iface}"/*.txt 2>/dev/null || \
+               grep -qx ".$d" "/etc/pbr_lists/${iface}"/*.txt 2>/dev/null; then
               in_list=1; list_iface="$iface"; break 2
             fi
           done

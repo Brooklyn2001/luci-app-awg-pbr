@@ -153,8 +153,10 @@ apply_dnsmasq() {
       grep -vE '^\s*(#|$)' "$file" | tr -d '\r' | awk -v set="4#inet#fw4#${ds}" -v dns="127.0.0.1#${DOH_PORT}" '{
         gsub(/^[ \t]+|[ \t]+$/, "", $0);
         if ($0 != "") {
-          print "nftset=/" $0 "/" set;
-          print "server=/" $0 "/" dns;
+          # TLD-зоны хранятся с точкой (.ua); dnsmasq отдаём без точки.
+          d = $0; sub(/^\./, "", d);
+          print "nftset=/" d "/" set;
+          print "server=/" d "/" dns;
         }
       }' >> "$tmp_conf"
     done
@@ -190,7 +192,8 @@ apply_cidr_nft() {
 }
 
 # Валидный домен: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'
-# и запись целой TLD-зоны '.tld' (например '.ua' — нормализуется в 'ua' для dnsmasq).
+# и запись целой TLD-зоны '.tld' (хранится С точкой — иначе повторная валидация её отклонит;
+# точка срезается только при генерации конфига dnsmasq).
 DOMAIN_RE='^(\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}|\.[a-zA-Z]{2,})$'
 # Валидный IPv4 CIDR.
 CIDR_RE='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
@@ -294,7 +297,7 @@ fetch_url() {
   fi
 
   tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
-    | grep -E "$DOMAIN_RE" | sed 's/^\.//' | sort -u > "$tmp_dom"
+    | grep -E "$DOMAIN_RE" | sort -u > "$tmp_dom"
   tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
     | grep -E "$CIDR_RE" | sort -u > "$tmp_cidr"
 
