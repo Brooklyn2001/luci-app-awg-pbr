@@ -187,8 +187,9 @@ apply_cidr_nft() {
   rm -f "$combined"
 }
 
-# Валидный домен: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'.
-DOMAIN_RE='^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$'
+# Валидный домен: буквы/цифры/дефисы, хотя бы одна точка-зона, допускается ведущий '*.'
+# и запись целой TLD-зоны '.tld' (например '.ua' — нормализуется в 'ua' для dnsmasq).
+DOMAIN_RE='^(\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}|\.[a-zA-Z]{2,})$'
 # Валидный IPv4 CIDR.
 CIDR_RE='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
 
@@ -291,7 +292,7 @@ fetch_url() {
   fi
 
   tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
-    | grep -E "$DOMAIN_RE" | sort -u > "$tmp_dom"
+    | grep -E "$DOMAIN_RE" | sed 's/^\.//' | sort -u > "$tmp_dom"
   tr -d '\r' < /tmp/ext_list.raw | grep -vE '^\s*(#|$)' \
     | grep -E "$CIDR_RE" | sort -u > "$tmp_cidr"
 
