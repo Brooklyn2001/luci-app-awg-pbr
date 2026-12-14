@@ -162,6 +162,27 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
+
+      # deploy-pages иногда не видит только что загруженный артефакт
+      # (задержка консистентности API GitHub, "No artifacts named github-pages").
+      # Ждём, пока в запуске не будет виден ровно один артефакт github-pages.
+      - name: Wait for github-pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 24); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+                --jq '[.artifacts[] | select(.name=="github-pages")] | length')
+            if [ "$n" = "1" ]; then
+              sleep 5
+              exit 0
+            fi
+            echo "github-pages artifacts visible: $n (attempt $i/24)"
+            sleep 5
+          done
+          echo "github-pages artifact not visible after 120s" >&2
+          exit 1
+
       - id: deployment
         uses: actions/deploy-pages@v4
 
