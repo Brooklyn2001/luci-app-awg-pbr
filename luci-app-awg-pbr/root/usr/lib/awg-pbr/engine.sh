@@ -223,13 +223,37 @@ fetch_all() {
 
   if [ "$TG_CIDR" = "1" ]; then
     echo "Загрузка CIDR Telegram..."
-    fetch_curl -sSL --fail --max-time 30 "${P}//core.telegram.org/resources/cidr.txt" | grep -v ':' >> "$tmp_cidr" || true
+    if fetch_curl -sSL --fail --max-time 30 "${P}//core.telegram.org/resources/cidr.txt" -o /tmp/tg_cidr.raw; then
+      grep -E "$CIDR_RE" /tmp/tg_cidr.raw > /tmp/tg_cidr.clean
+      if [ -s /tmp/tg_cidr.clean ]; then
+        cat /tmp/tg_cidr.clean >> "$tmp_cidr"
+        echo "[OK] Telegram: $(wc -l < /tmp/tg_cidr.clean) подсетей."
+      else
+        echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ core.telegram.org не содержит валидных IPv4-подсетей."
+      fi
+      rm -f /tmp/tg_cidr.clean
+    else
+      echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить CIDR Telegram."
+    fi
+    rm -f /tmp/tg_cidr.raw
   fi
 
   fetch_asn() {
     local asn="$1"
     echo "Загрузка BGP CIDR для $asn..."
-    fetch_curl -sSLG --fail --max-time 45 --compressed --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' >> "$tmp_cidr" || true
+    if fetch_curl -sSLG --fail --max-time 45 --compressed --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" -o /tmp/asn_cidr.raw; then
+      grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' /tmp/asn_cidr.raw > /tmp/asn_cidr.clean
+      if [ -s /tmp/asn_cidr.clean ]; then
+        cat /tmp/asn_cidr.clean >> "$tmp_cidr"
+        echo "[OK] $asn: $(wc -l < /tmp/asn_cidr.clean) подсетей."
+      else
+        echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ RIPE Stat для $asn не содержит валидных IPv4-подсетей."
+      fi
+      rm -f /tmp/asn_cidr.clean
+    else
+      echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить BGP CIDR для $asn."
+    fi
+    rm -f /tmp/asn_cidr.raw
   }
   config_list_foreach cidr asn fetch_asn
 
