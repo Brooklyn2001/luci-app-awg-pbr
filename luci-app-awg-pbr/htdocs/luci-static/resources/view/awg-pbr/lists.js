@@ -19,27 +19,51 @@ if (i && ifaces.indexOf(i) < 0)
 ifaces.push(i);
 });
 
+var typeLabels = {
+group: _('Группа OpenCCK (group=)'),
+site: _('Портал OpenCCK (site=)'),
+url: _('Внешний URL-лист'),
+asn: _('Автономная система (BGP ASN)')
+};
+
 m = new form.Map('awg-pbr', _('Списки и подсети'),
 _('Источники доменов и подсетей с привязкой к VPN-интерфейсу. Пул интерфейсов настраивается на вкладке «Настройки».'));
 
-s = m.section(form.GridSection, 'source', _('Источники списков'));
+s = m.section(form.GridSection, 'source', _('Источники списков'),
+_('Группы и порталы — категории каталога opencck.org (новая группа просто вписывается по имени). BGP ASN — автономные системы (префиксы из RIPE Stat). URL-лист — прямая ссылка на текстовый список доменов или CIDR.'));
 s.addremove = true;
 s.anonymous = true;
 s.sortable = true;
 s.modaltitle = _('Источник списка');
 
 o = s.option(form.ListValue, 'type', _('Тип'));
-o.value('group', _('Группа OpenCCK'));
-o.value('site', _('Портал OpenCCK'));
-o.value('url', _('Внешний URL-лист'));
-o.value('asn', _('BGP ASN (RIPE)'));
+o.value('group', typeLabels.group);
+o.value('site', typeLabels.site);
+o.value('url', typeLabels.url);
+o.value('asn', typeLabels.asn);
 o.default = 'group';
 o.rmempty = false;
+o.textvalue = function(section_id) {
+var v = this.cfgvalue(section_id) || this.default;
+return typeLabels[v] || v;
+};
 
 o = s.option(form.Value, 'value', _('Значение'),
-_('Группа (news, video…), портал (youtube.com…), URL списка доменов/CIDR или ASN (AS32934).'));
-o.placeholder = 'news / youtube.com / https://… / AS32934';
+_('Группа/портал: имя из каталога opencck.org (news, video, porn, music, torrent…; youtube.com, instagram.com…). ' +
+'BGP ASN: номер автономной системы — AS32934 (Meta/Facebook/Instagram), AS63293 (WhatsApp); другие ASN ищите на bgp.he.net. ' +
+'URL-лист: прямая ссылка на список доменов или CIDR (GitHub Raw, Gist, Antifilter), содержимое валидируется при обновлении.'));
+o.placeholder = 'news / youtube.com / AS32934 / https://…';
 o.rmempty = false;
+o.textvalue = function(section_id) {
+var v = this.cfgvalue(section_id) || '';
+if (uci.get('awg-pbr', section_id, 'type') === 'asn') {
+if (v === 'AS32934')
+return v + ' — Meta (Facebook/Instagram)';
+if (v === 'AS63293')
+return v + ' — WhatsApp';
+}
+return v;
+};
 
 o = s.option(form.ListValue, 'interface', _('Интерфейс VPN'),
 _('Трафик доменов/подсетей этого источника пойдёт через выбранный интерфейс.'));
