@@ -303,6 +303,7 @@ case "$1" in
         domain=$(echo "$domain" | tr -d ' \t\r\n' | sed 's/^\.//')
 
         # Совпадение по спискам всех интерфейсов: сам домен или родительский уровень.
+        # Подъём до TLD включительно; без точки — выход (иначе бесконечный цикл на доменах не из списка).
         in_list=0; list_iface=""
         d="$domain"
         while [ -n "$d" ]; do
@@ -311,7 +312,10 @@ case "$1" in
               in_list=1; list_iface="$iface"; break 2
             fi
           done
-          d=$(echo "$d" | sed 's/^[^.]*\.//')
+          case "$d" in
+            *.*) d=${d#*.} ;;
+            *) break ;;
+          esac
         done
 
         # Резолв через локальный DNS (dnsmasq, настроенный на DoH)
@@ -332,11 +336,14 @@ case "$1" in
           done
         done
 
-        # Маршрут до первого IP (через какой интерфейс)
+        # Маршрут: IP в nftset маршрутизируется pbr по fwmark — ip route get без
+        # метки показал бы main-таблицу (WAN), поэтому для таких IP ответ — интерфейс pbr.
         first_ip=$(echo "$resolved_ips" | awk '{print $1}')
         route_info=""
-        if [ -n "$first_ip" ]; then
-          route_info=$(ip route get "$first_ip" 2>/dev/null | head -1)
+        if [ -n "$nft_iface" ]; then
+          route_info="через $nft_iface (pbr, IP в nftset)"
+        elif [ -n "$first_ip" ]; then
+          route_info=$(ip route get "$first_ip" 2>&1 | head -1)
         fi
 
         json_init
