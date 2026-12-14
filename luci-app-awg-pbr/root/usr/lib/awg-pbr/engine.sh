@@ -1,5 +1,6 @@
 #!/bin/sh
 
+# shellcheck disable=SC1091  # системная библиотека OpenWrt недоступна при линте
 . /lib/functions.sh
 
 LISTS_DIR="/etc/pbr_lists"

@@ -1,6 +1,8 @@
 #!/bin/sh
 
+# shellcheck disable=SC1091  # системные библиотеки OpenWrt недоступны при линте
 . /usr/share/libubox/jshn.sh
+# shellcheck disable=SC1091
 . /lib/functions.sh
 
 config_load awg-pbr
@@ -72,7 +74,7 @@ case "$1" in
 
         dom_ips=$(nft list set inet fw4 "$NFT_DOM_SET" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l)
         cidr_nets=$(wc -l < /etc/pbr_lists/cdn_subnets.cidr 2>/dev/null || echo 0)
-        dom_total=$(cat /etc/pbr_lists/*.txt 2>/dev/null | grep -vE '^\s*(#|$)' | wc -l)
+        dom_total=$(cat /etc/pbr_lists/*.txt 2>/dev/null | grep -cvE '^\s*(#|$)')
         last_upd=$(cat /tmp/awg_pbr_last_update 2>/dev/null || echo "Никогда")
 
         nft_dom=0; nft_cidr=0
@@ -228,7 +230,7 @@ case "$1" in
         done
 
         # Маршрут до первого IP (через какой интерфейс)
-        first_ip=$(echo $resolved_ips | awk '{print $1}')
+        first_ip=$(echo "$resolved_ips" | awk '{print $1}')
         route_info=""
         if [ -n "$first_ip" ]; then
           route_info=$(ip route get "$first_ip" 2>/dev/null | head -1)
@@ -238,8 +240,8 @@ case "$1" in
         json_add_string "domain" "$domain"
         json_add_int "in_list" "$in_list"
         json_add_string "interface" "$IFACE"
-        json_add_string "resolved_ips" "$(echo $resolved_ips | xargs)"
-        json_add_string "in_nftset" "$(echo $in_nft | xargs)"
+        json_add_string "resolved_ips" "$(echo "$resolved_ips" | xargs)"
+        json_add_string "in_nftset" "$(echo "$in_nft" | xargs)"
         json_add_string "route" "$route_info"
         json_dump
         ;;
