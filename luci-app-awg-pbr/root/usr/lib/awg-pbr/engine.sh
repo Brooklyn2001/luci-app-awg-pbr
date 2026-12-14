@@ -5,15 +5,10 @@
 
 LISTS_DIR="/etc/pbr_lists"
 DNSMASQ_OUT="/etc/dnsmasq.d/pbr_custom.conf"
-CIDR_OUT="${LISTS_DIR}/cdn_subnets.cidr"
-CUSTOM_FILE="${LISTS_DIR}/custom_list.txt"
-EXT_DOM_FILE="${LISTS_DIR}/ext_custom.txt"
-EXT_CIDR_FILE="${LISTS_DIR}/ext_custom.cidr"
 PROGRESS_FILE="/tmp/awg_pbr_progress"
 P="https:"
 
 mkdir -p "$LISTS_DIR" /etc/dnsmasq.d
-[ -f "$CUSTOM_FILE" ] || touch "$CUSTOM_FILE"
 
 config_load awg-pbr
 config_get ENABLED global enabled "1"
@@ -26,8 +21,46 @@ config_get CRON_TIME global cron_time "04:30"
 config_get CRON_WEEKDAY global cron_weekday "0"
 config_get CRON_SCHEDULE global cron_schedule "30 4 * * *"
 
-NFT_DOM_SET="pbr_${IFACE}_4_dst_ip_user"
-NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
+# Пул интерфейсов: основной + list interfaces (без дублей).
+# shellcheck disable=SC2153  # IFACE присваивается через config_get выше
+IFACES="$IFACE"
+add_iface() {
+  case " $IFACES " in
+    *" $1 "*) ;;
+    *) IFACES="$IFACES $1" ;;
+  esac
+}
+config_list_foreach global interfaces add_iface
+
+# Имя сета доменов pbr одинаково для всех интерфейсов (pbr create_user_set).
+dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
+
+# Суффикс CIDR-политики: основной интерфейс — legacy-имя cidr_lists,
+# дополнительные — cidr_lists_<iface> (уникальные секции pbr).
+iface_suffix() { echo "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/_/g'; }
+cidr_set() {
+  if [ "$1" = "$IFACE" ]; then
+    echo "pbr_${1}_4_dst_ip_cidr_lists"
+  else
+    echo "pbr_${1}_4_dst_ip_cidr_lists_$(iface_suffix "$1")"
+  fi
+}
+
+# Миграция плоской раскладки файлов (до 2.0) в per-interface каталоги.
+migrate_lists_layout() {
+  local d="${LISTS_DIR}/${IFACE}" f
+  [ -d "$d" ] && return 0
+  mkdir -p "$d"
+  for f in opencck_auto.txt custom_list.txt ext_custom.txt ext_custom.cidr cdn_subnets.cidr; do
+    [ -f "${LISTS_DIR}/$f" ] && mv "${LISTS_DIR}/$f" "$d/$f"
+  done
+}
+migrate_lists_layout
+
+for iface in $IFACES; do
+  mkdir -p "${LISTS_DIR}/${iface}"
+  [ -f "${LISTS_DIR}/${iface}/custom_list.txt" ] || touch "${LISTS_DIR}/${iface}/custom_list.txt"
+done
 
 check_offloading() {
   local sw_off hw_off
@@ -44,29 +77,87 @@ check_dnsmasq() {
   fi
 }
 
-# Проверка, что целевые nft-наборы pbr существуют в table inet fw4.
-# Если pbr пересоздал таблицы (смена версии/переименование) или не запущен — наборов нет.
-check_nft_sets() {
-  if ! nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1; then
-    echo "[ОШИБКА] Не найден nft-набор доменов '$NFT_DOM_SET' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$IFACE'."
-  fi
-  if ! nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1; then
-    echo "[ОШИБКА] Не найден nft-набор подсетей '$NFT_CIDR_SET' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$IFACE'."
+# Политики pbr для каждого используемого интерфейса: без них pbr не создаст
+# сеты и маршруты. Основной интерфейс — legacy-имена user/cidr_lists.
+ensure_pbr_policies() {
+  local changed=0 iface suf
+  for iface in $IFACES; do
+    if [ "$iface" = "$IFACE" ]; then
+      if [ -z "$(uci -q get pbr.user)" ]; then
+        uci set pbr.user=policy
+        uci set pbr.user.name='External Lists Anchor'
+        uci set pbr.user.interface="$iface"
+        uci set pbr.user.dest_addr='ifconfig.me'
+        changed=1
+      fi
+      if [ -z "$(uci -q get pbr.cidr_lists)" ]; then
+        uci set pbr.cidr_lists=policy
+        uci set pbr.cidr_lists.name='Auto CDN Subnets'
+        uci set pbr.cidr_lists.interface="$iface"
+        uci set pbr.cidr_lists.dest_addr='91.105.192.0/23 core.telegram.org'
+        changed=1
+      fi
+    else
+      suf=$(iface_suffix "$iface")
+      if [ -z "$(uci -q get "pbr.user_${suf}")" ]; then
+        uci set "pbr.user_${suf}=policy"
+        uci set "pbr.user_${suf}.name=External Lists Anchor (${iface})"
+        uci set "pbr.user_${suf}.interface=$iface"
+        uci set "pbr.user_${suf}.dest_addr=ifconfig.me"
+        changed=1
+      fi
+      if [ -z "$(uci -q get "pbr.cidr_lists_${suf}")" ]; then
+        uci set "pbr.cidr_lists_${suf}=policy"
+        uci set "pbr.cidr_lists_${suf}.name=Auto CDN Subnets (${iface})"
+        uci set "pbr.cidr_lists_${suf}.interface=$iface"
+        # Домен первым словом: pbr 1.2.x создаёт resolver-сет только по нему.
+        uci set "pbr.cidr_lists_${suf}.dest_addr=core.telegram.org"
+        changed=1
+      fi
+    fi
+  done
+  if [ "$changed" = "1" ]; then
+    uci commit pbr
+    /etc/init.d/pbr restart >/dev/null 2>&1
+    echo "[OK] Созданы политики pbr для интерфейсов: $IFACES."
   fi
 }
 
+# Проверка целевых nft-наборов pbr по каждому интерфейсу.
+check_nft_sets() {
+  local iface ds cs
+  for iface in $IFACES; do
+    ds=$(dom_set "$iface")
+    cs=$(cidr_set "$iface")
+    if ! nft list set inet fw4 "$ds" >/dev/null 2>&1; then
+      echo "[ОШИБКА] Не найден nft-набор доменов '$ds' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$iface'."
+    fi
+    if ! nft list set inet fw4 "$cs" >/dev/null 2>&1; then
+      # Fallback: некоторые версии pbr не создают resolver-сет для политик с CIDR первым словом.
+      if nft add set inet fw4 "$cs" '{ type ipv4_addr; flags interval; }' 2>/dev/null; then
+        echo "[ВНИМАНИЕ] nft-набор '$cs' создан вручную (pbr его не создал); проверьте политику pbr для '$iface'."
+      else
+        echo "[ОШИБКА] Не найден nft-набор подсетей '$cs' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$iface'."
+      fi
+    fi
+  done
+}
+
 apply_dnsmasq() {
-  local tmp_conf="/tmp/pbr_custom.conf.tmp"
+  local tmp_conf="/tmp/pbr_custom.conf.tmp" iface file ds
   echo "# Auto-generated by awg-pbr" > "$tmp_conf"
-  for file in "$LISTS_DIR"/*.txt; do
-    [ -f "$file" ] || continue
-    grep -vE '^\s*(#|$)' "$file" | tr -d '\r' | awk -v set="4#inet#fw4#${NFT_DOM_SET}" -v dns="127.0.0.1#${DOH_PORT}" '{
-      gsub(/^[ \t]+|[ \t]+$/, "", $0);
-      if ($0 != "") {
-        print "nftset=/" $0 "/" set;
-        print "server=/" $0 "/" dns;
-      }
-    }' >> "$tmp_conf"
+  for iface in $IFACES; do
+    ds=$(dom_set "$iface")
+    for file in "${LISTS_DIR}/${iface}"/*.txt; do
+      [ -f "$file" ] || continue
+      grep -vE '^\s*(#|$)' "$file" | tr -d '\r' | awk -v set="4#inet#fw4#${ds}" -v dns="127.0.0.1#${DOH_PORT}" '{
+        gsub(/^[ \t]+|[ \t]+$/, "", $0);
+        if ($0 != "") {
+          print "nftset=/" $0 "/" set;
+          print "server=/" $0 "/" dns;
+        }
+      }' >> "$tmp_conf"
+    done
   done
 
   if ! dnsmasq --test --conf-file="$tmp_conf" >/dev/null 2>&1; then
@@ -81,17 +172,17 @@ apply_dnsmasq() {
 }
 
 apply_cidr_nft() {
-  # Объединяем встроенные CIDR (Telegram/BGP) и внешние подписочные CIDR.
-  local combined="${LISTS_DIR}/.cidr_combined.tmp"
+  local iface="$1" cs combined elements
+  cs=$(cidr_set "$iface")
+  combined="${LISTS_DIR}/${iface}/.cidr_combined.tmp"
   : > "$combined"
-  [ -f "$CIDR_OUT" ] && cat "$CIDR_OUT" >> "$combined"
-  [ -f "$EXT_CIDR_FILE" ] && cat "$EXT_CIDR_FILE" >> "$combined"
-  if [ -s "$combined" ] && nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1; then
-    local elements
+  [ -f "${LISTS_DIR}/${iface}/cdn_subnets.cidr" ] && cat "${LISTS_DIR}/${iface}/cdn_subnets.cidr" >> "$combined"
+  [ -f "${LISTS_DIR}/${iface}/ext_custom.cidr" ] && cat "${LISTS_DIR}/${iface}/ext_custom.cidr" >> "$combined"
+  if [ -s "$combined" ] && nft list set inet fw4 "$cs" >/dev/null 2>&1; then
     elements=$(sort -u "$combined" | tr '\n' ',' | sed 's/,$//')
     printf "flush set inet fw4 %s\nadd element inet fw4 %s { %s }\n" \
-      "$NFT_CIDR_SET" "$NFT_CIDR_SET" "$elements" | nft -f -
-    echo "[OK] Атомарно загружено $(wc -l < "$combined") подсетей в $NFT_CIDR_SET."
+      "$cs" "$cs" "$elements" | nft -f -
+    echo "[OK] Атомарно загружено $(wc -l < "$combined") подсетей в $cs."
   fi
   rm -f "$combined"
 }
@@ -130,20 +221,66 @@ teardown_vpn_route() {
 # curl для загрузок: привязка к IP-адресу туннеля, а не к имени устройства —
 # SO_BINDTODEVICE не задаёт source-адрес, и правило ip rule from ... не сматчится.
 fetch_curl() {
+  # </dev/null: вызывается внутри while read — curl не должен поглощать stdin цикла.
   if [ -n "$VPN_SRC_IP" ]; then
-    curl -4 --interface "$VPN_SRC_IP" "$@"
+    curl -4 --interface "$VPN_SRC_IP" "$@" </dev/null
   else
-    curl -4 "$@"
+    curl -4 "$@" </dev/null
   fi
 }
 
-# Загрузка одного внешнего подписочного URL. Содержимое классифицируется на домены и CIDR
-# и пишется с fail-safe (не затирает рабочий файл при сбое/пустом/невалидном ответе).
+# Сбор источников (секции config source) в per-interface файлы /tmp/awg_src_<iface>.<type>.
+# Legacy-fallback: если секций source нет, старые плоские списки относятся к основному интерфейсу.
+HAS_SOURCES=0
+collect_sources() {
+  local iface
+  for iface in $IFACES; do
+    : > "/tmp/awg_src_${iface}.group"
+    : > "/tmp/awg_src_${iface}.site"
+    : > "/tmp/awg_src_${iface}.url"
+    : > "/tmp/awg_src_${iface}.asn"
+  done
+
+  source_cb() {
+    local type value iface
+    config_get type "$1" type
+    config_get value "$1" value
+    config_get iface "$1" interface "$IFACE"
+    [ -n "$type" ] && [ -n "$value" ] || return 0
+    case " $IFACES " in
+      *" $iface "*) ;;
+      *) iface="$IFACE" ;;
+    esac
+    case "$type" in
+      group|site|url|asn) ;;
+      *) return 0 ;;
+    esac
+    HAS_SOURCES=1
+    echo "$value" >> "/tmp/awg_src_${iface}.${type}"
+  }
+  config_foreach source_cb source
+
+  if [ "$HAS_SOURCES" = "0" ]; then
+    legacy_group() { echo "$1" >> "/tmp/awg_src_${IFACE}.group"; }
+    legacy_site()  { echo "$1" >> "/tmp/awg_src_${IFACE}.site"; }
+    legacy_url()   { echo "$1" >> "/tmp/awg_src_${IFACE}.url"; }
+    legacy_asn()   { echo "$1" >> "/tmp/awg_src_${IFACE}.asn"; }
+    config_list_foreach lists group legacy_group
+    config_list_foreach lists site legacy_site
+    config_list_foreach lists url legacy_url
+    config_list_foreach cidr asn legacy_asn
+  fi
+}
+
+# Загрузка одного внешнего подписочного URL для интерфейса. Содержимое классифицируется
+# на домены и CIDR и пишется с fail-safe (не затирает рабочий файл при сбое/пустом ответе).
 fetch_url() {
-  local url="$1"
-  local tmp_dom="${LISTS_DIR}/.ext_dom.tmp"
-  local tmp_cidr="${LISTS_DIR}/.ext_cidr.tmp"
-  echo "Загрузка внешнего списка: $url"
+  local url="$1" iface="$2"
+  local ext_dom="${LISTS_DIR}/${iface}/ext_custom.txt"
+  local ext_cidr="${LISTS_DIR}/${iface}/ext_custom.cidr"
+  local tmp_dom="${LISTS_DIR}/${iface}/.ext_dom.tmp"
+  local tmp_cidr="${LISTS_DIR}/${iface}/.ext_cidr.tmp"
+  echo "Загрузка внешнего списка [$iface]: $url"
   if ! fetch_curl -sSL --fail --max-time 45 --compressed "$url" -o /tmp/ext_list.raw; then
     echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить список: $url"
     return
@@ -159,12 +296,12 @@ fetch_url() {
     | grep -E "$CIDR_RE" | sort -u > "$tmp_cidr"
 
   if [ -s "$tmp_dom" ]; then
-    cat "$tmp_dom" >> "$EXT_DOM_FILE.tmp"
+    cat "$tmp_dom" >> "${ext_dom}.tmp"
   else
     echo "[ПРЕДУПРЕЖДЕНИЕ] Из $url не извлечено валидных доменов."
   fi
   if [ -s "$tmp_cidr" ]; then
-    cat "$tmp_cidr" >> "$EXT_CIDR_FILE.tmp"
+    cat "$tmp_cidr" >> "${ext_cidr}.tmp"
   else
     echo "[ПРЕДУПРЕЖДЕНИЕ] Из $url не извлечено валидных подсетей."
   fi
@@ -188,16 +325,17 @@ fetch_all() {
   [ "$ENABLED" = "1" ] || { echo "Служба awg-pbr отключена в UCI."; exit 0; }
   check_offloading
   check_dnsmasq
+  ensure_pbr_policies
   check_nft_sets
   setup_vpn_route
   trap 'teardown_vpn_route; rm -f "$PROGRESS_FILE"' EXIT
+  collect_sources
 
-  # 1. Загрузка доменов с OpenCCK
-  local tmp_dom="/tmp/opencck_domains.tmp"
-  local tmp_part="/tmp/opencck_part.tmp"
-  : > "$tmp_dom"
+  local iface tmp_dom tmp_part tmp_cidr opencck_count
+
+  # 1. Загрузка доменов с OpenCCK (per-interface)
   set_stage 1 "Загрузка доменов OpenCCK"
-
+  tmp_part="/tmp/opencck_part.tmp"
   fetch_item() {
     local param="$1"
     if fetch_curl -sSLG --fail --max-time 30 --compressed --data "format=text" --data "data=domains" --data "wildcard=1" --data "$param" "${P}//iplist.opencck.org" -o "$tmp_part"; then
@@ -209,112 +347,126 @@ fetch_all() {
     rm -f "$tmp_part"
   }
 
-  add_group() { fetch_item "group=$1"; }
-  add_site()  { fetch_item "site=$1"; }
+  for iface in $IFACES; do
+    [ -s "/tmp/awg_src_${iface}.group" ] || [ -s "/tmp/awg_src_${iface}.site" ] || continue
+    tmp_dom="/tmp/opencck_domains_${iface}.tmp"
+    : > "$tmp_dom"
+    echo "Загрузка доменов OpenCCK [$iface]..."
+    while IFS= read -r g; do
+      [ -n "$g" ] && fetch_item "group=$g"
+    done < "/tmp/awg_src_${iface}.group"
+    while IFS= read -r s; do
+      [ -n "$s" ] && fetch_item "site=$s"
+    done < "/tmp/awg_src_${iface}.site"
 
-  config_list_foreach lists group add_group
-  config_list_foreach lists site add_site
-
-  if [ -s "$tmp_dom" ]; then
-    tr -d '\r' < "$tmp_dom" | grep -vE '^\s*(#|$)' | sort -u > "${LISTS_DIR}/.opencck_auto.tmp"
-    opencck_count=$(grep -cE "$DOMAIN_RE" "${LISTS_DIR}/.opencck_auto.tmp")
-    if [ "$opencck_count" -ge 5 ]; then
-      grep -E "$DOMAIN_RE" "${LISTS_DIR}/.opencck_auto.tmp" > "${LISTS_DIR}/opencck_auto.txt"
-      echo "[OK] Обновлено opencck_auto.txt ($(wc -l < "${LISTS_DIR}/opencck_auto.txt") доменов)."
+    if [ -s "$tmp_dom" ]; then
+      tr -d '\r' < "$tmp_dom" | grep -vE '^\s*(#|$)' | sort -u > "${LISTS_DIR}/${iface}/.opencck_auto.tmp"
+      opencck_count=$(grep -cE "$DOMAIN_RE" "${LISTS_DIR}/${iface}/.opencck_auto.tmp")
+      if [ "$opencck_count" -ge 5 ]; then
+        grep -E "$DOMAIN_RE" "${LISTS_DIR}/${iface}/.opencck_auto.tmp" > "${LISTS_DIR}/${iface}/opencck_auto.txt"
+        echo "[OK] [$iface] Обновлено opencck_auto.txt ($(wc -l < "${LISTS_DIR}/${iface}/opencck_auto.txt") доменов)."
+      else
+        echo "[ОШИБКА] [$iface] Загрузка OpenCCK вернула слишком мало валидных доменов ($opencck_count); предыдущий список сохранён."
+      fi
+      rm -f "${LISTS_DIR}/${iface}/.opencck_auto.tmp"
     else
-      rm -f "${LISTS_DIR}/.opencck_auto.tmp"
-      echo "[ОШИБКА] Загрузка OpenCCK вернула слишком мало валидных доменов ($opencck_count); предыдущий список сохранён."
+      echo "[ОШИБКА] [$iface] Не удалось загрузить домены с OpenCCK."
     fi
-  else
-    echo "[ОШИБКА] Не удалось загрузить домены с OpenCCK."
-  fi
-  rm -f "$tmp_dom"
+    rm -f "$tmp_dom"
+  done
 
-  # 2. Загрузка CIDR-подсетей (Telegram + BGP ASN)
+  # 2. Загрузка CIDR-подсетей (Telegram — основной интерфейс, BGP ASN — per-interface)
   set_stage 2 "Загрузка CIDR Telegram и BGP"
-  local tmp_cidr="/tmp/cdn_subnets.tmp"
-  : > "$tmp_cidr"
+  for iface in $IFACES; do
+    tmp_cidr="/tmp/cdn_subnets_${iface}.tmp"
+    : > "$tmp_cidr"
 
-  if [ "$TG_CIDR" = "1" ]; then
-    echo "Загрузка CIDR Telegram..."
-    if fetch_curl -sSL --fail --max-time 30 "${P}//core.telegram.org/resources/cidr.txt" -o /tmp/tg_cidr.raw; then
-      grep -E "$CIDR_RE" /tmp/tg_cidr.raw > /tmp/tg_cidr.clean
-      if [ -s /tmp/tg_cidr.clean ]; then
-        cat /tmp/tg_cidr.clean >> "$tmp_cidr"
-        echo "[OK] Telegram: $(wc -l < /tmp/tg_cidr.clean) подсетей."
+    if [ "$iface" = "$IFACE" ] && [ "$TG_CIDR" = "1" ]; then
+      echo "Загрузка CIDR Telegram..."
+      if fetch_curl -sSL --fail --max-time 30 "${P}//core.telegram.org/resources/cidr.txt" -o /tmp/tg_cidr.raw; then
+        grep -E "$CIDR_RE" /tmp/tg_cidr.raw > /tmp/tg_cidr.clean
+        if [ -s /tmp/tg_cidr.clean ]; then
+          cat /tmp/tg_cidr.clean >> "$tmp_cidr"
+          echo "[OK] Telegram: $(wc -l < /tmp/tg_cidr.clean) подсетей."
+        else
+          echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ core.telegram.org не содержит валидных IPv4-подсетей."
+        fi
+        rm -f /tmp/tg_cidr.clean
       else
-        echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ core.telegram.org не содержит валидных IPv4-подсетей."
+        echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить CIDR Telegram."
       fi
-      rm -f /tmp/tg_cidr.clean
-    else
-      echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить CIDR Telegram."
+      rm -f /tmp/tg_cidr.raw
     fi
-    rm -f /tmp/tg_cidr.raw
-  fi
 
-  fetch_asn() {
-    local asn="$1"
-    echo "Загрузка BGP CIDR для $asn..."
-    if fetch_curl -sSLG --fail --max-time 45 --compressed --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" -o /tmp/asn_cidr.raw; then
-      grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' /tmp/asn_cidr.raw > /tmp/asn_cidr.clean
-      if [ -s /tmp/asn_cidr.clean ]; then
-        cat /tmp/asn_cidr.clean >> "$tmp_cidr"
-        echo "[OK] $asn: $(wc -l < /tmp/asn_cidr.clean) подсетей."
+    fetch_asn() {
+      local asn="$1"
+      echo "Загрузка BGP CIDR для $asn [$iface]..."
+      if fetch_curl -sSLG --fail --max-time 45 --compressed --data "resource=$asn" "${P}//stat.ripe.net/data/announced-prefixes/data.json" -o /tmp/asn_cidr.raw; then
+        grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}' /tmp/asn_cidr.raw > /tmp/asn_cidr.clean
+        if [ -s /tmp/asn_cidr.clean ]; then
+          cat /tmp/asn_cidr.clean >> "$tmp_cidr"
+          echo "[OK] $asn [$iface]: $(wc -l < /tmp/asn_cidr.clean) подсетей."
+        else
+          echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ RIPE Stat для $asn не содержит валидных IPv4-подсетей."
+        fi
+        rm -f /tmp/asn_cidr.clean
       else
-        echo "[ПРЕДУПРЕЖДЕНИЕ] Ответ RIPE Stat для $asn не содержит валидных IPv4-подсетей."
+        echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить BGP CIDR для $asn."
       fi
-      rm -f /tmp/asn_cidr.clean
+      rm -f /tmp/asn_cidr.raw
+    }
+    while IFS= read -r asn; do
+      [ -n "$asn" ] && fetch_asn "$asn"
+    done < "/tmp/awg_src_${iface}.asn"
+
+    grep -E "$CIDR_RE" "$tmp_cidr" | sort -u > "${tmp_cidr}.clean"
+    rm -f "$tmp_cidr"
+    if [ -s "${tmp_cidr}.clean" ]; then
+      mv "${tmp_cidr}.clean" "${LISTS_DIR}/${iface}/cdn_subnets.cidr"
+      apply_cidr_nft "$iface"
     else
-      echo "[ПРЕДУПРЕЖДЕНИЕ] Не удалось загрузить BGP CIDR для $asn."
+      rm -f "${tmp_cidr}.clean"
     fi
-    rm -f /tmp/asn_cidr.raw
-  }
-  config_list_foreach cidr asn fetch_asn
+  done
 
-  grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$' "$tmp_cidr" | sort -u > "${tmp_cidr}.clean"
-  rm -f "$tmp_cidr"
-
-  if [ -s "${tmp_cidr}.clean" ]; then
-    mv "${tmp_cidr}.clean" "$CIDR_OUT"
-    apply_cidr_nft
-  else
-    rm -f "${tmp_cidr}.clean"
-  fi
-
-  # 3. Сбор внешних URL-подписок (домены и CIDR, с fail-safe на каждый источник)
+  # 3. Сбор внешних URL-подписок (per-interface, fail-safe на каждый источник)
   set_stage 3 "Загрузка внешних URL-подписок"
-  : > "${EXT_DOM_FILE}.tmp"
-  : > "${EXT_CIDR_FILE}.tmp"
-  config_list_foreach lists url fetch_url
-  if [ -s "${EXT_DOM_FILE}.tmp" ]; then
-    sort -u "${EXT_DOM_FILE}.tmp" > "$EXT_DOM_FILE"
-    echo "[OK] Внешние домены: $(wc -l < "$EXT_DOM_FILE") записей."
-  else
-    rm -f "${EXT_DOM_FILE}.tmp"
-  fi
-  if [ -s "${EXT_CIDR_FILE}.tmp" ]; then
-    sort -u "${EXT_CIDR_FILE}.tmp" > "$EXT_CIDR_FILE"
-    echo "[OK] Внешние подсети: $(wc -l < "$EXT_CIDR_FILE") записей."
-  else
-    rm -f "${EXT_CIDR_FILE}.tmp"
-  fi
+  for iface in $IFACES; do
+    : > "${LISTS_DIR}/${iface}/ext_custom.txt.tmp"
+    : > "${LISTS_DIR}/${iface}/ext_custom.cidr.tmp"
+    while IFS= read -r u; do
+      [ -n "$u" ] && fetch_url "$u" "$iface"
+    done < "/tmp/awg_src_${iface}.url"
+    if [ -s "${LISTS_DIR}/${iface}/ext_custom.txt.tmp" ]; then
+      sort -u "${LISTS_DIR}/${iface}/ext_custom.txt.tmp" > "${LISTS_DIR}/${iface}/ext_custom.txt"
+      echo "[OK] [$iface] Внешние домены: $(wc -l < "${LISTS_DIR}/${iface}/ext_custom.txt") записей."
+    fi
+    if [ -s "${LISTS_DIR}/${iface}/ext_custom.cidr.tmp" ]; then
+      sort -u "${LISTS_DIR}/${iface}/ext_custom.cidr.tmp" > "${LISTS_DIR}/${iface}/ext_custom.cidr"
+      echo "[OK] [$iface] Внешние подсети: $(wc -l < "${LISTS_DIR}/${iface}/ext_custom.cidr") записей."
+    fi
+    rm -f "${LISTS_DIR}/${iface}/ext_custom.txt.tmp" "${LISTS_DIR}/${iface}/ext_custom.cidr.tmp"
+  done
 
-  # Применяем объединённый CIDR-набор (встроенные + внешние).
+  # 4. Применение объединённых CIDR-наборов и dnsmasq.
   set_stage 4 "Применение dnsmasq и nftables"
-  apply_cidr_nft
-
+  for iface in $IFACES; do
+    apply_cidr_nft "$iface"
+  done
   apply_dnsmasq
   date "+%Y-%m-%d %H:%M:%S" > /tmp/awg_pbr_last_update
 }
 
 clean_stubs() {
-  local count=0
-  for s in "$NFT_DOM_SET" "$NFT_CIDR_SET"; do
-    nft list set inet fw4 "$s" >/dev/null 2>&1 || continue
-    for prefix in $STUB_PREFIXES; do
-      esc_prefix=$(echo "$prefix" | sed 's/\./\\./g')
-      for ip in $(nft list set inet fw4 "$s" | grep -oE "${esc_prefix}[0-9.]+"); do
-        nft delete element inet fw4 "$s" "{ $ip }" 2>/dev/null && count=$((count + 1))
+  local count=0 iface s prefix esc_prefix ip
+  for iface in $IFACES; do
+    for s in "$(dom_set "$iface")" "$(cidr_set "$iface")"; do
+      nft list set inet fw4 "$s" >/dev/null 2>&1 || continue
+      for prefix in $STUB_PREFIXES; do
+        esc_prefix=$(echo "$prefix" | sed 's/\./\\./g')
+        for ip in $(nft list set inet fw4 "$s" | grep -oE "${esc_prefix}[0-9.]+"); do
+          nft delete element inet fw4 "$s" "{ $ip }" 2>/dev/null && count=$((count + 1))
+        done
       done
     done
   done
@@ -366,7 +518,17 @@ sync_cron() {
 
 case "$1" in
   update) fetch_all ;;
-  apply)  check_offloading; check_dnsmasq; check_nft_sets; sync_cron; apply_dnsmasq; apply_cidr_nft ;;
+  apply)
+    check_offloading
+    check_dnsmasq
+    ensure_pbr_policies
+    check_nft_sets
+    sync_cron
+    apply_dnsmasq
+    for iface in $IFACES; do
+      apply_cidr_nft "$iface"
+    done
+    ;;
   clean)  clean_stubs ;;
   *)      echo "Usage: $0 {update|apply|clean}"; exit 1 ;;
 esac

@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2154  # переменные присваиваются динамически через jshn (json_get_var/json_get_keys)
 
 # shellcheck disable=SC1091  # системные библиотеки OpenWrt недоступны при линте
 . /usr/share/libubox/jshn.sh
@@ -13,9 +14,42 @@ config_get DOH_PORT_WAN global doh_port_wan "5054"
 case "$DOH_PORT" in ''|*[!0-9]*) DOH_PORT=5053 ;; esac
 case "$DOH_PORT_WAN" in ''|*[!0-9]*) DOH_PORT_WAN=5054 ;; esac
 
-CUSTOM_FILE="/etc/pbr_lists/custom_list.txt"
-NFT_DOM_SET="pbr_${IFACE}_4_dst_ip_user"
-NFT_CIDR_SET="pbr_${IFACE}_4_dst_ip_cidr_lists"
+# Пул интерфейсов: основной + list interfaces (без дублей).
+# shellcheck disable=SC2153  # IFACE присваивается через config_get выше
+IFACES="$IFACE"
+add_iface() {
+  case " $IFACES " in
+    *" $1 "*) ;;
+    *) IFACES="$IFACES $1" ;;
+  esac
+}
+config_list_foreach global interfaces add_iface
+
+iface_suffix() { echo "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/_/g'; }
+dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
+cidr_set() {
+  if [ "$1" = "$IFACE" ]; then
+    echo "pbr_${1}_4_dst_ip_cidr_lists"
+  else
+    echo "pbr_${1}_4_dst_ip_cidr_lists_$(iface_suffix "$1")"
+  fi
+}
+
+# Имя интерфейса из запроса: только член пула и безопасные символы (защита путей).
+valid_iface() {
+  case "$1" in
+    *[!A-Za-z0-9_-]*|'') echo "$IFACE"; return ;;
+  esac
+  case " $IFACES " in
+    *" $1 "*) echo "$1" ;;
+    *) echo "$IFACE" ;;
+  esac
+}
+custom_file() { echo "/etc/pbr_lists/$(valid_iface "$1")/custom_list.txt"; }
+
+CUSTOM_FILE=$(custom_file "$IFACE")
+NFT_DOM_SET=$(dom_set "$IFACE")
+NFT_CIDR_SET=$(cidr_set "$IFACE")
 LOG_FILE="/tmp/awg_pbr_update.log"
 PID_FILE="/tmp/awg_pbr_update.pid"
 
@@ -41,6 +75,25 @@ normalize_domain_line() {
           -e 's|^\.||'
 }
 
+# Нормализация пользовательского списка в файл (атомарно, как в save_custom).
+write_custom_file() {
+  local cf="$1" content="$2"
+  mkdir -p "$(dirname "$cf")"
+  printf "%s\n" "$content" | tr -d '\r' \
+    | while IFS= read -r line; do
+        d=$(normalize_domain_line "$line")
+        [ -n "$d" ] && echo "$d"
+      done \
+    | grep -E '^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
+    | sort -u > "${cf}.tmp"
+  if [ -s "${cf}.tmp" ]; then
+    mv "${cf}.tmp" "$cf"
+  else
+    rm -f "${cf}.tmp"
+    : > "$cf"
+  fi
+}
+
 case "$1" in
   list)
     json_init
@@ -51,9 +104,11 @@ case "$1" in
     json_add_object "clean_stubs"
     json_close_object
     json_add_object "get_custom"
+      json_add_string "interface" "string"
     json_close_object
     json_add_object "save_custom"
       json_add_string "content" "string"
+      json_add_string "interface" "string"
     json_close_object
     json_add_object "health"
     json_close_object
@@ -78,9 +133,16 @@ case "$1" in
         hs_age=-1
         [ -n "$handshake" ] && [ "$handshake" -gt 0 ] && hs_age=$((now - handshake))
 
-        dom_ips=$(nft list set inet fw4 "$NFT_DOM_SET" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l)
-        cidr_nets=$(wc -l < /etc/pbr_lists/cdn_subnets.cidr 2>/dev/null || echo 0)
-        dom_total=$(cat /etc/pbr_lists/*.txt 2>/dev/null | grep -cvE '^\s*(#|$)')
+        # Агрегаты по всем интерфейсам пула.
+        dom_ips=0; cidr_nets=0; dom_total=0
+        for iface in $IFACES; do
+          n=$(nft list set inet fw4 "$(dom_set "$iface")" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l)
+          dom_ips=$((dom_ips + n))
+          n=$(wc -l < "/etc/pbr_lists/${iface}/cdn_subnets.cidr" 2>/dev/null || echo 0)
+          cidr_nets=$((cidr_nets + n))
+          n=$(cat "/etc/pbr_lists/${iface}"/*.txt 2>/dev/null | grep -cvE '^\s*(#|$)')
+          dom_total=$((dom_total + n))
+        done
         last_upd=$(cat /tmp/awg_pbr_last_update 2>/dev/null || echo "Никогда")
 
         nft_dom=0; nft_cidr=0
@@ -107,6 +169,7 @@ case "$1" in
 
         json_init
         json_add_string "interface" "$IFACE"
+        json_add_string "interfaces" "$IFACES"
         json_add_int "handshake_age" "$hs_age"
         json_add_int "active_domain_ips" "$dom_ips"
         json_add_int "cidr_subnets" "$cidr_nets"
@@ -148,29 +211,26 @@ case "$1" in
         json_dump
         ;;
       get_custom)
-        content=$(cat "$CUSTOM_FILE" 2>/dev/null || true)
+        input=$(cat)
+        req_iface=""
+        if [ -n "$input" ]; then
+          json_load "$input"
+          json_get_var req_iface interface
+        fi
+        cf=$(custom_file "$req_iface")
+        content=$(cat "$cf" 2>/dev/null || true)
         json_init
         json_add_string "content" "$content"
+        json_add_string "interface" "$(valid_iface "$req_iface")"
         json_dump
         ;;
       save_custom)
         input=$(cat)
         json_load "$input"
         json_get_var content content
-        # Нормализация: очищаем URL/пути/порты/комментарии, оставляем только валидные домены.
-        printf "%s\n" "$content" | tr -d '\r' \
-          | while IFS= read -r line; do
-              d=$(normalize_domain_line "$line")
-              [ -n "$d" ] && echo "$d"
-            done \
-          | grep -E '^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
-          | sort -u > "$CUSTOM_FILE.tmp"
-        if [ -s "$CUSTOM_FILE.tmp" ]; then
-          mv "$CUSTOM_FILE.tmp" "$CUSTOM_FILE"
-        else
-          rm -f "$CUSTOM_FILE.tmp"
-          : > "$CUSTOM_FILE"
-        fi
+        json_get_var req_iface interface
+        cf=$(custom_file "$req_iface")
+        write_custom_file "$cf" "$content"
         out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
         json_init
         json_add_int "code" 0
@@ -186,20 +246,21 @@ case "$1" in
         [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ] && offloading=1
         # сервис pbr
         /etc/init.d/pbr enabled 2>/dev/null && pbr_running=1 || pbr_running=0
-        # интерфейс VPN
+        # интерфейс VPN (основной)
         ip link show dev "$IFACE" >/dev/null 2>&1 && iface_up=1 || iface_up=0
         # локальные DoH-инстансы: LISTEN на настроенных портах (doh_port / doh_port_wan),
         # IPv4 и IPv6 (/dev/tcp — bashism; curl без telnet; busybox nc без -z — непригодны)
         doh_vpn=0; doh_wan=0
         doh_listen "$DOH_PORT" && doh_vpn=1
         doh_listen "$DOH_PORT_WAN" && doh_wan=1
-        # nft-наборы pbr
+        # nft-наборы pbr (основной интерфейс)
         nft_dom=0; nft_cidr=0
         nft list set inet fw4 "$NFT_DOM_SET" >/dev/null 2>&1 && nft_dom=1
         nft list set inet fw4 "$NFT_CIDR_SET" >/dev/null 2>&1 && nft_cidr=1
 
         json_init
         json_add_string "interface" "$IFACE"
+        json_add_string "interfaces" "$IFACES"
         json_add_int "dnsmasq_nftset" "$dnsmasq_nftset"
         json_add_int "pbr_running" "$pbr_running"
         json_add_int "iface_up" "$iface_up"
@@ -210,6 +271,19 @@ case "$1" in
         json_add_int "doh_port_wan" "$DOH_PORT_WAN"
         json_add_int "nft_dom_set" "$nft_dom"
         json_add_int "nft_cidr_set" "$nft_cidr"
+        # Статус по каждому интерфейсу пула.
+        json_add_object "ifaces"
+        for iface in $IFACES; do
+          json_add_object "$iface"
+          ip link show dev "$iface" >/dev/null 2>&1 && up=1 || up=0
+          json_add_int "up" "$up"
+          nft list set inet fw4 "$(dom_set "$iface")" >/dev/null 2>&1 && d=1 || d=0
+          json_add_int "nft_dom" "$d"
+          nft list set inet fw4 "$(cidr_set "$iface")" >/dev/null 2>&1 && c=1 || c=0
+          json_add_int "nft_cidr" "$c"
+          json_close_object
+        done
+        json_close_object
         json_dump
         ;;
       toggle_offloading)
@@ -228,11 +302,15 @@ case "$1" in
         json_get_var domain domain
         domain=$(echo "$domain" | tr -d ' \t\r\n' | sed 's/^\.//')
 
-        # Совпадение по спискам: сам домен или любой его родительский уровень
-        in_list=0
+        # Совпадение по спискам всех интерфейсов: сам домен или родительский уровень.
+        in_list=0; list_iface=""
         d="$domain"
         while [ -n "$d" ]; do
-          if grep -qx "$d" /etc/pbr_lists/*.txt 2>/dev/null; then in_list=1; break; fi
+          for iface in $IFACES; do
+            if grep -qx "$d" "/etc/pbr_lists/${iface}"/*.txt 2>/dev/null; then
+              in_list=1; list_iface="$iface"; break 2
+            fi
+          done
           d=$(echo "$d" | sed 's/^[^.]*\.//')
         done
 
@@ -242,12 +320,16 @@ case "$1" in
           resolved_ips=$(nslookup "$domain" 127.0.0.1 2>/dev/null | awk '/^Address/ && !/^Address: 127/ { if ($2 ~ /^[0-9.]+$/) print $2 }')
         fi
 
-        # Какие из IP присутствуют в nft-наборе доменов (трафик уйдёт через pbr)
-        in_nft=""
+        # Какие из IP присутствуют в nft-наборах доменов (и какого интерфейса).
+        in_nft=""; nft_iface=""
         for ip in $resolved_ips; do
-          if nft list set inet fw4 "$NFT_DOM_SET" 2>/dev/null | grep -qF "$ip"; then
-            in_nft="$in_nft $ip"
-          fi
+          for iface in $IFACES; do
+            if nft list set inet fw4 "$(dom_set "$iface")" 2>/dev/null | grep -qF "$ip"; then
+              in_nft="$in_nft $ip"
+              [ -n "$nft_iface" ] || nft_iface="$iface"
+              break
+            fi
+          done
         done
 
         # Маршрут до первого IP (через какой интерфейс)
@@ -260,7 +342,8 @@ case "$1" in
         json_init
         json_add_string "domain" "$domain"
         json_add_int "in_list" "$in_list"
-        json_add_string "interface" "$IFACE"
+        json_add_string "interface" "${nft_iface:-${list_iface:-$IFACE}}"
+        json_add_string "list_interface" "$list_iface"
         json_add_string "resolved_ips" "$(echo "$resolved_ips" | xargs)"
         json_add_string "in_nftset" "$(echo "$in_nft" | xargs)"
         json_add_string "route" "$route_info"
@@ -268,11 +351,15 @@ case "$1" in
         ;;
       export_config)
         uci_data=$(cat /etc/config/awg-pbr 2>/dev/null || true)
-        custom_data=$(cat "$CUSTOM_FILE" 2>/dev/null || true)
         json_init
-        json_add_int "version" 1
+        json_add_int "version" 2
         json_add_string "uci" "$uci_data"
-        json_add_string "custom_list" "$custom_data"
+        json_add_string "custom_list" "$(cat "$CUSTOM_FILE" 2>/dev/null || true)"
+        json_add_object "custom_lists"
+        for iface in $IFACES; do
+          json_add_string "$iface" "$(cat "/etc/pbr_lists/${iface}/custom_list.txt" 2>/dev/null || true)"
+        done
+        json_close_object
         json_dump
         ;;
       import_config)
@@ -298,19 +385,22 @@ case "$1" in
         printf '%s\n' "$uci_data" > /etc/config/awg-pbr.tmp
         mv /etc/config/awg-pbr.tmp /etc/config/awg-pbr
 
-        # Пользовательский список — та же нормализация, что в save_custom.
-        printf "%s\n" "$custom_data" | tr -d '\r' \
-          | while IFS= read -r line; do
-              d=$(normalize_domain_line "$line")
-              [ -n "$d" ] && echo "$d"
-            done \
-          | grep -E '^\*?\.?([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$' \
-          | sort -u > "$CUSTOM_FILE.tmp"
-        if [ -s "$CUSTOM_FILE.tmp" ]; then
-          mv "$CUSTOM_FILE.tmp" "$CUSTOM_FILE"
+        # Перечитываем пул интерфейсов из импортированного конфига.
+        config_load awg-pbr
+        config_get IFACE global interface "AWG1"
+        IFACES="$IFACE"
+        config_list_foreach global interfaces add_iface
+
+        # Пользовательские списки: per-interface (v2) или legacy-поле (v1).
+        if json_select custom_lists 2>/dev/null; then
+          json_get_keys iface_keys
+          for k in $iface_keys; do
+            json_get_var cdata "$k"
+            write_custom_file "$(custom_file "$k")" "$cdata"
+          done
+          json_select ..
         else
-          rm -f "$CUSTOM_FILE.tmp"
-          : > "$CUSTOM_FILE"
+          write_custom_file "$(custom_file "$IFACE")" "$custom_data"
         fi
 
         out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)

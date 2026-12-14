@@ -7,8 +7,8 @@
 var callStatus = rpc.declare({ object: 'luci.awg-pbr', method: 'status' });
 var callRunUpdate = rpc.declare({ object: 'luci.awg-pbr', method: 'run_update' });
 var callCleanStubs = rpc.declare({ object: 'luci.awg-pbr', method: 'clean_stubs' });
-var callGetCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'get_custom' });
-var callSaveCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'save_custom', params: [ 'content' ] });
+var callGetCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'get_custom', params: [ 'interface' ] });
+var callSaveCustom = rpc.declare({ object: 'luci.awg-pbr', method: 'save_custom', params: [ 'content', 'interface' ] });
 
 return view.extend({
 	load: function() {
@@ -91,12 +91,25 @@ return view.extend({
 			});
 		}, 3);
 
+		var ifaceList = (st.interfaces || st.interface || 'AWG1').split(/\s+/).filter(Boolean);
+		var customIfaceSel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-bottom:8px;' });
+		ifaceList.forEach(function(i) {
+			customIfaceSel.appendChild(E('option', { 'value': i }, i));
+		});
+		customIfaceSel.value = st.interface || ifaceList[0];
+
 		var textarea = E('textarea', {
 			'class': 'cbi-input-textarea',
 			'style': 'width:100%; font-family:monospace;',
 			'rows': 10,
 			'placeholder': 'Введите корневые домены по одному на строку (например: example.com)'
 		}, custom);
+
+		customIfaceSel.addEventListener('change', function() {
+			callGetCustom(customIfaceSel.value).then(function(res) {
+				textarea.value = res.content || '';
+			});
+		});
 
 		var handleUpdate = function() {
 			callRunUpdate().then(function(res) {
@@ -113,7 +126,7 @@ return view.extend({
 		};
 
 		var handleSaveCustom = function() {
-			callSaveCustom(textarea.value).then(function(res) {
+			callSaveCustom(textarea.value, customIfaceSel.value).then(function(res) {
 				ui.addNotification(null, E('p', res.output || _('Пользовательский список сохранён')));
 				callStatus().then(updateView);
 			});
@@ -155,7 +168,8 @@ return view.extend({
 			logSectionEl,
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', _('Пользовательский список доменов (custom_list.txt)')),
-				E('div', { 'class': 'cbi-section-descr' }, _('Указывайте корневые домены по одному на строку (поддомены подхватятся автоматически).')),
+				E('div', { 'class': 'cbi-section-descr' }, _('Указывайте корневые домены по одному на строку (поддомены подхватятся автоматически). Список ведётся отдельно для каждого интерфейса.')),
+				customIfaceSel,
 				textarea,
 				E('div', { 'style': 'margin-top:10px;' }, [
 					E('button', { 'class': 'btn cbi-button-save', 'click': handleSaveCustom }, _('Сохранить и применить список'))

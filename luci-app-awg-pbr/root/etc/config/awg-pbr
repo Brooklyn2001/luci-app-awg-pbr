@@ -1,6 +1,7 @@
 config main 'global'
 	option enabled '1'
 	option interface 'AWG1'
+	list interfaces 'AWG1'
 	option doh_port '5053'
 	option doh_port_wan '5054'
 	option cron_schedule '30 4 * * *'

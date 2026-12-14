@@ -6,6 +6,35 @@ uci set dhcp.@dnsmasq[0].noresolv='1'
 uci set dhcp.@dnsmasq[0].filter_aaaa='1'
 uci commit dhcp
 
+# Миграция на Multi-Tunnel (2.0): плоские списки -> секции source с привязкой к интерфейсу.
+# Идемпотентно: выполняется, только если старые списки ещё существуют.
+if [ -n "$(uci -q get awg-pbr.lists.group)$(uci -q get awg-pbr.lists.site)$(uci -q get awg-pbr.lists.url)$(uci -q get awg-pbr.cidr.asn)" ]; then
+	prim=$(uci -q get awg-pbr.global.interface || echo AWG1)
+	migrate_list() {
+		local v
+		for v in $(uci -q get "awg-pbr.$1.$2"); do
+			uci add awg-pbr source >/dev/null
+			uci set "awg-pbr.@source[-1].type=$3"
+			uci set "awg-pbr.@source[-1].value=$v"
+			uci set "awg-pbr.@source[-1].interface=$prim"
+		done
+		uci -q delete "awg-pbr.$1.$2"
+	}
+	migrate_list lists group group
+	migrate_list lists site site
+	migrate_list lists url url
+	migrate_list cidr asn asn
+	uci commit awg-pbr
+fi
+
+# Пул интерфейсов: основной всегда присутствует.
+prim=$(uci -q get awg-pbr.global.interface || echo AWG1)
+case " $(uci -q get awg-pbr.global.interfaces) " in
+	*" $prim "*) ;;
+	*) uci add_list awg-pbr.global.interfaces="$prim" ;;
+esac
+uci commit awg-pbr
+
 if [ -z "$(uci -q get pbr.user)" ]; then
 	uci set pbr.user=policy
 	uci set pbr.user.name='External Lists Anchor'

@@ -38,6 +38,13 @@ return view.extend({
 			healthRow(_('DoH через WAN') + ' (127.0.0.1:' + (hh.doh_port_wan || 5054) + ')', !!hh.doh_wan, hh.doh_wan ? _('отвечает') : _('недоступен'));
 			healthRow(_('nft-набор доменов'), !!hh.nft_dom_set, hh.nft_dom_set ? _('существует') : _('отсутствует'));
 			healthRow(_('nft-набор подсетей'), !!hh.nft_cidr_set, hh.nft_cidr_set ? _('существует') : _('отсутствует'));
+			Object.keys(hh.ifaces || {}).forEach(function(name) {
+				if (name === (hh.interface || 'AWG1'))
+					return;
+				var ii = hh.ifaces[name] || {};
+				healthRow(_('VPN-интерфейс ' + name), !!ii.up, ii.up ? _('поднят') : _('не найден'));
+				healthRow(_('nft-сеты ' + name), !!(ii.nft_dom && ii.nft_cidr), (ii.nft_dom && ii.nft_cidr) ? _('домены и подсети на месте') : _('отсутствуют'));
+			});
 		};
 
 		var offloadBtn = E('button', { 'class': 'btn cbi-button-action' }, _('Отключить Flow Offloading'));
@@ -67,6 +74,8 @@ return view.extend({
 				var lines = [];
 				lines.push('Домен: ' + res.domain);
 				lines.push('В списке маршрутизации: ' + (res.in_list ? 'ДА' : 'нет'));
+				if (res.list_interface)
+					lines.push('Интерфейс списка: ' + res.list_interface);
 				lines.push('VPN-интерфейс: ' + (res.interface || 'AWG1'));
 				lines.push('Резолвится в IP: ' + (res.resolved_ips || '—'));
 				lines.push('IP в nftset (пойдёт через VPN): ' + (res.in_nftset || '—'));

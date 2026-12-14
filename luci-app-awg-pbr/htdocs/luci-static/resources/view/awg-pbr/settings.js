@@ -3,12 +3,17 @@
 'require form';
 'require rpc';
 'require ui';
+'require uci';
 'require tools.widgets as widgets';
 
 var callExportConfig = rpc.declare({ object: 'luci.awg-pbr', method: 'export_config' });
 var callImportConfig = rpc.declare({ object: 'luci.awg-pbr', method: 'import_config', params: [ 'uci', 'custom_list' ] });
 
 return view.extend({
+load: function() {
+return uci.load('network');
+},
+
 render: function() {
 var m, s, o;
 
@@ -21,9 +26,18 @@ s.addremove = false;
 o = s.option(form.Flag, 'enabled', _('Включить автообновление списков'));
 o.rmempty = false;
 
-o = s.option(widgets.NetworkSelect, 'interface', _('Интерфейс VPN (AmneziaWG)'));
+o = s.option(widgets.NetworkSelect, 'interface', _('Основной интерфейс VPN (AmneziaWG)'),
+_('Используется для DoH через VPN, загрузки Telegram и как интерфейс по умолчанию для источников.'));
 o.default = 'AWG1';
 o.rmempty = false;
+
+o = s.option(form.DynamicList, 'interfaces', _('Пул VPN-интерфейсов'),
+_('Интерфейсы, доступные для привязки источников на вкладке «Списки и подсети». Основной интерфейс используется всегда, даже если не указан здесь.'));
+uci.sections('network', 'interface').forEach(function(sec) {
+if (sec['.name'] !== 'loopback')
+o.value(sec['.name'], sec['.name']);
+});
+o.default = 'AWG1';
 
 o = s.option(form.Value, 'doh_port', _('Локальный порт DoH (через VPN)'),
 _('Порт экземпляра https-dns-proxy, трафик которого направлен в туннель (по умолчанию 5053).'));
