@@ -338,7 +338,9 @@ case "$1" in
 
         # Маршрут: IP в nftset маршрутизируется pbr по fwmark — ip route get без
         # метки показал бы main-таблицу (WAN), поэтому для таких IP ответ — интерфейс pbr.
-        first_ip=$(echo "$resolved_ips" | awk '{print $1}')
+        # awk NR==1: иначе при нескольких IP first_ip стал бы многострочным.
+        first_ip=$(printf '%s\n' "$resolved_ips" | awk 'NR==1{print $1; exit}')
+        case "$first_ip" in *[!0-9.]*) first_ip="" ;; esac
         route_info=""
         if [ -n "$nft_iface" ]; then
           route_info="через $nft_iface (pbr, IP в nftset)"
