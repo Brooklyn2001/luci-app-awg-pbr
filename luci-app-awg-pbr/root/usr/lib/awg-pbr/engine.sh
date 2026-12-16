@@ -54,7 +54,7 @@ add_iface() {
 add_iface "$IFACE"
 config_list_foreach global interfaces add_iface
 for _i in $ALL_VPN; do add_iface "$_i"; done
-IFACES="$(echo $IFACES)"  # схлопываем лишние пробелы
+IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
 
 # Имя сета доменов pbr одинаково для всех интерфейсов (pbr create_user_set).
 dom_set() { echo "pbr_${1}_4_dst_ip_user"; }

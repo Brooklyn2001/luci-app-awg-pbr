@@ -42,7 +42,7 @@ add_iface() {
 add_iface "$IFACE"
 config_list_foreach global interfaces add_iface
 for _i in $ALL_VPN; do add_iface "$_i"; done
-IFACES="$(echo $IFACES)"
+IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
 
 # shellcheck disable=SC2019,SC2018  # намеренно tr 'A-Z' 'a-z': BusyBox tr не знает POSIX-классы
 iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }

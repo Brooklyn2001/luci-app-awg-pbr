@@ -13,7 +13,7 @@ detect_vpn_ifaces() {
 }
 
 ALL_VPN="$(detect_vpn_ifaces | sort -u | tr '\n' ' ' | sed 's/ *$//')"
-PRIM_IFACE="$(echo $ALL_VPN | cut -d' ' -f1)"
+PRIM_IFACE="$(printf '%s\n' "$ALL_VPN" | cut -d' ' -f1)"
 if [ -z "$PRIM_IFACE" ]; then
 	echo "=== luci-app-awg-pbr: VPN-интерфейс не найден ===" >&2
 	echo "Перед установкой пакета на роутере должен быть настроен интерфейс" >&2
