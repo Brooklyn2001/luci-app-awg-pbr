@@ -7,23 +7,42 @@
 . /lib/functions.sh
 
 config_load awg-pbr
-config_get IFACE global interface "AWG1"
+config_get IFACE global interface ""
 config_get DOH_PORT global doh_port "5053"
 config_get DOH_PORT_WAN global doh_port_wan "5054"
 # UCI может быть отредактирован вручную в обход datatype 'port' — защищаем printf '%04X'.
 case "$DOH_PORT" in ''|*[!0-9]*) DOH_PORT=5053 ;; esac
 case "$DOH_PORT_WAN" in ''|*[!0-9]*) DOH_PORT_WAN=5054 ;; esac
 
-# Пул интерфейсов: основной + list interfaces (без дублей).
-# shellcheck disable=SC2153  # IFACE присваивается через config_get выше
-IFACES="$IFACE"
+# VPN-интерфейсы определяются автоматически из сети (пакет не знает имён заранее,
+# их может быть несколько и называться как угодно). Основной — первый.
+detect_vpn_ifaces() {
+  uci show network 2>/dev/null | awk -F'[.=]' '
+    /^network\.[^.]+\.proto=/ {
+      iface=$2; proto=$4;
+      gsub(/[[:space:]]+$/,"",proto); gsub(/\x27/,"",proto);
+      if (proto=="amneziawg" || proto=="wireguard") print iface;
+    }'
+}
+detect_primary_iface() { detect_vpn_ifaces | head -n1; }
+
+ALL_VPN="$(detect_vpn_ifaces | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+if [ -z "$IFACE" ] || ! echo " $ALL_VPN " | grep -q " $IFACE "; then
+  IFACE="$(detect_primary_iface)"
+fi
+
+# Пул интерфейсов: основной + list interfaces + все реальные VPN (без дублей, фантомы отброшены).
+IFACES=""
 add_iface() {
   case " $IFACES " in
     *" $1 "*) ;;
-    *) IFACES="$IFACES $1" ;;
+    *) [ -n "$1" ] && IFACES="$IFACES $1" ;;
   esac
 }
+add_iface "$IFACE"
 config_list_foreach global interfaces add_iface
+for _i in $ALL_VPN; do add_iface "$_i"; done
+IFACES="$(echo $IFACES)"
 
 # shellcheck disable=SC2019,SC2018  # намеренно tr 'A-Z' 'a-z': BusyBox tr не знает POSIX-классы
 iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }

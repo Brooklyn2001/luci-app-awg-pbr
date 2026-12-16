@@ -1,19 +1,19 @@
 #!/bin/sh
 
-# Основной VPN-интерфейс определяется АВТОМАТИЧЕСКИ из сети (первый интерфейс
-# AmneziaWG/WireGuard), а не из дефолтного конфига awg-pbr (где стоит AWG1).
-# Имени интерфейса может быть любым и их может быть несколько — пакет не привязан
-# к AWG1. Если VPN-интерфейс не настроен, установка прерывается с уведомлением.
-detect_vpn_iface() {
+# VPN-интерфейсы определяются автоматически из сети: пакет не знает имён заранее
+# (их может быть несколько, названия любые — awg0, wg0 итп). Основной — первый
+# из списка. Если ни одного VPN-интерфейса нет, установка прерывается.
+detect_vpn_ifaces() {
 	uci show network 2>/dev/null | awk -F'[.=]' '
 		/^network\.[^.]+\.proto=/ {
 			iface=$2; proto=$4;
-			gsub(/[[:space:]]+$/,"",proto); gsub(/\x27/,"",proto);
-			if (proto=="amneziawg" || proto=="wireguard") { print iface; exit }
+			gsub(/^[[:space:]]+|[[:space:]]+$/,"",proto); gsub(/\x27/,"",proto);
+			if (proto=="amneziawg" || proto=="wireguard") print iface;
 		}'
 }
 
-PRIM_IFACE="$(detect_vpn_iface)"
+ALL_VPN="$(detect_vpn_ifaces | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+PRIM_IFACE="$(echo $ALL_VPN | cut -d' ' -f1)"
 if [ -z "$PRIM_IFACE" ]; then
 	echo "=== luci-app-awg-pbr: VPN-интерфейс не найден ===" >&2
 	echo "Перед установкой пакета на роутере должен быть настроен интерфейс" >&2
@@ -49,20 +49,26 @@ if [ -n "$(uci -q get awg-pbr.lists.group)$(uci -q get awg-pbr.lists.site)$(uci 
 	uci commit awg-pbr
 fi
 
-# Пул интерфейсов: основной всегда присутствует.
-prim="$PRIM_IFACE"
-case " $(uci -q get awg-pbr.global.interfaces) " in
-	*" $prim "*) ;;
-	*) uci add_list awg-pbr.global.interfaces="$prim" ;;
-esac
+# Пул интерфейсов приводим в соответствие с реальной сетью: убираем все записи,
+# которых нет среди реальных VPN-интерфейсов (фантомы вроде остатков 'AWG1'),
+# и заполняем актуальным списком реальных интерфейсов.
+uci -q delete awg-pbr.global.interfaces 2>/dev/null
+for iface in $ALL_VPN; do
+	uci add_list awg-pbr.global.interfaces="$iface"
+done
 
-# Основной интерфейс в global.interface тоже должен указывать на автоопределённый
-# VPN-интерфейс (иначе engine.sh возьмёт дефолтный 'AWG1'). Не перезаписываем,
-# если пользователь уже задал явный не-AWG1 основной интерфейс.
-CUR_IFACE="$(uci -q get awg-pbr.global.interface || true)"
-if [ -z "$CUR_IFACE" ] || [ "$CUR_IFACE" = "AWG1" ]; then
-	uci set awg-pbr.global.interface="$prim"
-fi
+# Основной интерфейс в global.interface указывает на автоопределённый VPN-интерфейс
+# (иначе engine.sh/rpcd возьмут дефолтный 'AWG1').
+uci set awg-pbr.global.interface="$PRIM_IFACE"
+
+# source-секции, у которых интерфейс пуст или не существует в сети, перепривязываем
+# на основной реальный интерфейс.
+for sec in $(uci -q show awg-pbr 2>/dev/null | sed -n 's/^awg-pbr\.\(source\[[0-9]*\]\)\.interface=.*/\1/p'); do
+	iface="$(uci -q get "awg-pbr.$sec.interface")"
+	if [ -z "$iface" ] || ! echo " $ALL_VPN " | grep -q " $iface "; then
+		uci set "awg-pbr.$sec.interface=$PRIM_IFACE"
+	fi
+done
 uci commit awg-pbr
 
 # Политики pbr создаются под ОСНОВНОЙ интерфейс (PRIM_IFACE — автоопределённый
@@ -70,14 +76,14 @@ uci commit awg-pbr
 if [ -z "$(uci -q get pbr.user)" ]; then
 	uci set pbr.user=policy
 	uci set pbr.user.name='External Lists Anchor'
-	uci set pbr.user.interface="$prim"
+	uci set pbr.user.interface="$PRIM_IFACE"
 	uci set pbr.user.dest_addr='ifconfig.me'
 fi
 
 if [ -z "$(uci -q get pbr.cidr_lists)" ]; then
 	uci set pbr.cidr_lists=policy
 	uci set pbr.cidr_lists.name='Auto CDN Subnets'
-	uci set pbr.cidr_lists.interface="$prim"
+	uci set pbr.cidr_lists.interface="$PRIM_IFACE"
 	uci set pbr.cidr_lists.dest_addr='91.105.192.0/23 core.telegram.org'
 fi
 uci commit pbr

@@ -12,7 +12,7 @@ mkdir -p "$LISTS_DIR" /etc/dnsmasq.d
 
 config_load awg-pbr
 config_get ENABLED global enabled "1"
-config_get IFACE global interface "AWG1"
+config_get IFACE global interface ""
 config_get DOH_PORT global doh_port "5053"
 config_get TG_CIDR global telegram_cidr "1"
 config_get STUB_PREFIXES global stub_prefixes "188.186."
@@ -21,16 +21,40 @@ config_get CRON_TIME global cron_time "04:30"
 config_get CRON_WEEKDAY global cron_weekday "0"
 config_get CRON_SCHEDULE global cron_schedule "30 4 * * *"
 
-# Пул интерфейсов: основной + list interfaces (без дублей).
-# shellcheck disable=SC2153  # IFACE присваивается через config_get выше
-IFACES="$IFACE"
+# VPN-интерфейсы определяются АВТОМАТИЧЕСКИ из сети: пакет не знает имён заранее
+# (интерфейсов может быть несколько, названия любые — awg0, wg0 итп). Ищем все
+# интерфейсы с proto amneziawg или wireguard; первый из них — основной.
+detect_vpn_ifaces() {
+  uci show network 2>/dev/null | awk -F'[.=]' '
+    /^network\.[^.]+\.proto=/ {
+      iface=$2; proto=$4;
+      gsub(/[[:space:]]+$/,"",proto); gsub(/\x27/,"",proto);
+      if (proto=="amneziawg" || proto=="wireguard") print iface;
+    }'
+}
+detect_primary_iface() { detect_vpn_ifaces | head -n1; }
+
+# Все реально существующие VPN-интерфейсы (без дублей, пустого значения).
+ALL_VPN="$(detect_vpn_ifaces | sort -u | tr '\n' ' ' | sed 's/ *$//')"
+if [ -z "$IFACE" ] || ! echo " $ALL_VPN " | grep -q " $IFACE "; then
+  # Заявленный в конфиге интерфейс пуст или является фантомом (нет в сети) —
+  # берём первый реальный как основной.
+  IFACE="$(detect_primary_iface)"
+fi
+
+# Пул интерфейсов: основной + list interfaces из конфига + все реальные VPN
+# (без дублей). Фантомные имена (которых нет в сети) отбрасываются.
+IFACES=""
 add_iface() {
   case " $IFACES " in
     *" $1 "*) ;;
-    *) IFACES="$IFACES $1" ;;
+    *) [ -n "$1" ] && IFACES="$IFACES $1" ;;
   esac
 }
+add_iface "$IFACE"
 config_list_foreach global interfaces add_iface
+for _i in $ALL_VPN; do add_iface "$_i"; done
+IFACES="$(echo $IFACES)"  # схлопываем лишние пробелы
 
 # Имя сета доменов pbr одинаково для всех интерфейсов (pbr create_user_set).
 dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
@@ -336,6 +360,10 @@ fetch_all() {
   fi
 
   [ "$ENABLED" = "1" ] || { echo "Служба awg-pbr отключена в UCI."; exit 0; }
+  [ -n "$IFACE" ] && [ -n "$IFACES" ] || {
+    echo "[ОШИБКА] Не найден ни один VPN-интерфейс AmneziaWG/WireGuard в сети." >&2
+    exit 1
+  }
   check_offloading
   check_dnsmasq
   ensure_pbr_policies
@@ -532,6 +560,11 @@ sync_cron() {
 case "$1" in
   update) fetch_all ;;
   apply)
+    [ -n "$IFACE" ] && [ -n "$IFACES" ] || {
+      echo "[ОШИБКА] Не найден ни один VPN-интерфейс AmneziaWG/WireGuard в сети." >&2
+      echo "Необходимо настроить хотя бы один такой интерфейс и повторить." >&2
+      exit 1
+    }
     check_offloading
     check_dnsmasq
     ensure_pbr_policies

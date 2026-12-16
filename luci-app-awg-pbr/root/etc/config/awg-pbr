@@ -1,7 +1,9 @@
 config main 'global'
 	option enabled '1'
-	option interface 'AWG1'
-	list interfaces 'AWG1'
+	# Интерфейсы НЕ заданы по умолчанию: пакет определяет их АВТОМАТИЧЕСКИ
+	# из сети при установке/применении (все интерфейсы AmneziaWG/WireGuard,
+	# первый — основной). Имя интерфейса может быть любым (awg0, wg0 и т.п.),
+	# их может быть несколько. Ниже НЕ хардкодить имя интерфейса.
 	option doh_port '5053'
 	option doh_port_wan '5054'
 	option cron_schedule '30 4 * * *'
