@@ -37,7 +37,8 @@ dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
 
 # Суффикс CIDR-политики: основной интерфейс — legacy-имя cidr_lists,
 # дополнительные — cidr_lists_<iface> (уникальные секции pbr).
-iface_suffix() { echo "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/_/g'; }
+# 'tr A-Z a-z' вместо tr [:upper:] [:lower:] — BusyBox не поддерживает классы POSIX.
+iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }
 cidr_set() {
   if [ "$1" = "$IFACE" ]; then
     echo "pbr_${1}_4_dst_ip_cidr_lists"

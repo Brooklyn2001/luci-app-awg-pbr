@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-awg-pbr
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=7
+PKG_RELEASE:=8
 
 LUCI_TITLE:=LuCI support for AmneziaWG + PBR Split Routing
 LUCI_DESCRIPTION:=Web interface and automation engine for split tunneling via AmneziaWG, PBR, dnsmasq-full and DoH.
@@ -54,7 +54,7 @@ for i in $(uci -q get awg-pbr.global.interface) $(uci -q get awg-pbr.global.inte
 	[ -n "$$i" ] || continue
 	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_user" 2>/dev/null
 	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_cidr_lists" 2>/dev/null
-	suf=$$(echo "$$i" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/_/g')
+	suf=$$(echo "$$i" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')
 	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_cidr_lists_$${suf}" 2>/dev/null
 done
 
