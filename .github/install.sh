@@ -13,6 +13,26 @@ APK_FEED_URL="$BASE_URL/25.12/packages.adb"
 APK_KEY_URL="$BASE_URL/keys/awg-pbr-apk.pem"
 OPKG_KEY_URL="$BASE_URL/keys/awg-pbr-opkg.pub"
 
+# Пакет требует заранее настроенный VPN-интерфейс (AmneziaWG/WireGuard): имя
+# интерфейса берётся из сети, а не хардкодится. Если такого интерфейса нет,
+# установку прерываем и сообщаем пользователю, что его нужно настроить сначала.
+echo "==> Проверка наличия VPN-интерфейса (AmneziaWG/WireGuard)..."
+VPN_IFACE=$(uci show network 2>/dev/null | awk -F'[.=]' '
+  /^network\.[^.]+\.proto=/ {
+    iface=$2; proto=$4;
+    gsub(/[[:space:]]+$/,"",proto); gsub(/\x27/,"",proto);
+    if (proto=="amneziawg" || proto=="wireguard") { print iface; exit }
+  }')
+if [ -z "$VPN_IFACE" ]; then
+  echo "[ОШИБКА] На роутере не найден VPN-интерфейс AmneziaWG/WireGuard." >&2
+  echo "        Пакет luci-app-awg-pbr требует уже настроенный VPN-интерфейс" >&2
+  echo "        (в Сеть -> Интерфейсы должен существовать интерфейс с протоколом" >&2
+  echo "        AmneziaWG или WireGuard, например AWG1 или wg0)." >&2
+  echo "        Настройте VPN-интерфейс и повторите установку." >&2
+  exit 1
+fi
+echo "    Найден VPN-интерфейс: $VPN_IFACE"
+
 echo "==> Определение менеджера пакетов..."
 if command -v apk >/dev/null 2>&1; then
   PKGMGR=apk
