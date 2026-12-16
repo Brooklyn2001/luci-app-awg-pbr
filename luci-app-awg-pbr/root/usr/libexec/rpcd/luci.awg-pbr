@@ -25,6 +25,7 @@ add_iface() {
 }
 config_list_foreach global interfaces add_iface
 
+# shellcheck disable=SC2019,SC2018  # намеренно tr 'A-Z' 'a-z': BusyBox tr не знает POSIX-классы
 iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }
 dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
 cidr_set() {
