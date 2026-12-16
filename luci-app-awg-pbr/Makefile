@@ -2,11 +2,11 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-awg-pbr
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 
 LUCI_TITLE:=LuCI support for AmneziaWG + PBR Split Routing
 LUCI_DESCRIPTION:=Web interface and automation engine for split tunneling via AmneziaWG, PBR, dnsmasq-full and DoH.
-LUCI_DEPENDS:=+luci-base +pbr +luci-app-pbr +dnsmasq-full +https-dns-proxy +luci-app-https-dns-proxy +curl +ca-bundle +luci-app-commands
+LUCI_DEPENDS:=+luci-base +pbr +luci-app-pbr +dnsmasq-full +https-dns-proxy +luci-app-https-dns-proxy +curl +ca-bundle +luci-app-commands +ip-full
 LUCI_PKGARCH:=all
 
 define Package/$(PKG_NAME)/conffiles

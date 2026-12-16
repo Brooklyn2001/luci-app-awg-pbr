@@ -48,8 +48,9 @@
 1. Добавьте публичный ключ подписи и репозиторий проекта:
    ```sh
    wget -O /etc/apk/keys/awg-pbr-apk.pem https://brooklyn2001.github.io/luci-app-awg-pbr/keys/awg-pbr-apk.pem
-   echo "https://brooklyn2001.github.io/luci-app-awg-pbr/" >> /etc/apk/repositories.d/customfeeds.list
+   echo "https://brooklyn2001.github.io/luci-app-awg-pbr/25.12/packages.adb" >> /etc/apk/repositories.d/customfeeds.list
    ```
+   > **Важно:** для OpenWrt 25.x репозиторий указывает на файл индекса `packages.adb` в каталоге версии (`25.12`), а НЕ на корень `.../luci-app-awg-pbr/`. Feed не разложен по архитектурам, поэтому при указании корня `apk` дописывает `<arch>/` к каталогу и не находит индекс (ошибка `APKINDEX.tar.gz: unexpected end of file`). Формат с полным путём к `packages.adb` проверен на работе.
 2. Обновите списки пакетов и установите приложение:
    ```sh
    apk update && apk add luci-app-awg-pbr

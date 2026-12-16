@@ -123,23 +123,28 @@ ensure_pbr_policies() {
   fi
 }
 
-# Проверка целевых nft-наборов pbr по каждому интерфейсу.
-check_nft_sets() {
+# Обеспечивает наличие целевых nft-наборов pbr по каждому интерфейсу.
+# На свежем роутере (или до первого pbr restart) pbr может ещё не создать наборы;
+# пакет создаёт их сам (одинакового типа с теми, что pbr делает по своим политикам),
+# чтобы не полагаться на порядок запуска pbr. При последующем pbr restart наборы
+# пересоздаются самим pbr по политикам — дубликаты имён/типов безвредны.
+ensure_nft_sets() {
   local iface ds cs
   for iface in $IFACES; do
     ds=$(dom_set "$iface")
     cs=$(cidr_set "$iface")
-    if ! nft list set inet fw4 "$ds" >/dev/null 2>&1; then
-      echo "[ОШИБКА] Не найден nft-набор доменов '$ds' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$iface'."
-    fi
-    if ! nft list set inet fw4 "$cs" >/dev/null 2>&1; then
-      # Fallback: некоторые версии pbr не создают resolver-сет для политик с CIDR первым словом.
-      if nft add set inet fw4 "$cs" '{ type ipv4_addr; flags interval; }' 2>/dev/null; then
-        echo "[ВНИМАНИЕ] nft-набор '$cs' создан вручную (pbr его не создал); проверьте политику pbr для '$iface'."
-      else
-        echo "[ОШИБКА] Не найден nft-набор подсетей '$cs' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$iface'."
+    for s in "$ds" "$cs"; do
+      if ! nft list set inet fw4 "$s" >/dev/null 2>&1; then
+        # Тип набора — как у pbr (type ipv4_addr; flags interval; auto-merge),
+        # чтобы добавление элементов-подсетей корректно сливалось и не отличалось
+        # от набора, который pbr создаст при своём restart.
+        if nft add set inet fw4 "$s" '{ type ipv4_addr; flags interval; auto-merge; comment "awg-pbr"; }' 2>/dev/null; then
+          echo "[OK] Набор '$s' создан (pbr ещё не создал его на этом интерфейсе '$iface')."
+        else
+          echo "[ОШИБКА] Не найден и не создан nft-набор '$s' в table inet fw4. Убедитесь, что сервис pbr запущен и настроен на интерфейс '$iface'."
+        fi
       fi
-    fi
+    done
   done
 }
 
@@ -332,7 +337,7 @@ fetch_all() {
   check_offloading
   check_dnsmasq
   ensure_pbr_policies
-  check_nft_sets
+  ensure_nft_sets
   setup_vpn_route
   trap 'teardown_vpn_route; rm -f "$PROGRESS_FILE"' EXIT
   collect_sources
@@ -528,7 +533,7 @@ case "$1" in
     check_offloading
     check_dnsmasq
     ensure_pbr_policies
-    check_nft_sets
+    ensure_nft_sets
     sync_cron
     apply_dnsmasq
     for iface in $IFACES; do

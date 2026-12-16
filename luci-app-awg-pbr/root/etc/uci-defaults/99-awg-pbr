@@ -35,20 +35,27 @@ case " $(uci -q get awg-pbr.global.interfaces) " in
 esac
 uci commit awg-pbr
 
+# Политики pbr создаются под ОСНОВНОЙ интерфейс (prim), а не хардкодом AWG1:
+# интерфейсов может быть несколько, и основной берётся из global.interface.
 if [ -z "$(uci -q get pbr.user)" ]; then
 	uci set pbr.user=policy
 	uci set pbr.user.name='External Lists Anchor'
-	uci set pbr.user.interface='AWG1'
+	uci set pbr.user.interface="$prim"
 	uci set pbr.user.dest_addr='ifconfig.me'
 fi
 
 if [ -z "$(uci -q get pbr.cidr_lists)" ]; then
 	uci set pbr.cidr_lists=policy
 	uci set pbr.cidr_lists.name='Auto CDN Subnets'
-	uci set pbr.cidr_lists.interface='AWG1'
+	uci set pbr.cidr_lists.interface="$prim"
 	uci set pbr.cidr_lists.dest_addr='91.105.192.0/23 core.telegram.org'
 fi
 uci commit pbr
+
+# На свежем роутере у pbr ещё нет nft-наборов и цепей (политики только что созданы).
+# Перезапуск создаёт их штатно по интерфейсу prim, чтобы post-install не ругался
+# «Не найден nft-набор» и маршрутизация работала сразу.
+/etc/init.d/pbr restart >/dev/null 2>&1
 
 grep -q '/usr/lib/awg-pbr/engine.sh' /etc/crontabs/root 2>/dev/null || \
 	echo "30 4 * * * /usr/lib/awg-pbr/engine.sh update >/dev/null 2>&1" >> /etc/crontabs/root

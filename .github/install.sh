@@ -6,6 +6,10 @@
 set -e
 
 BASE_URL="https://brooklyn2001.github.io/luci-app-awg-pbr"
+# Для OpenWrt 25.x (apk) репозиторий указывает на индекс packages.adb в каталоге
+# версии (25.12), а НЕ на корень BASE_URL: иначе apk дописывает <arch>/ к каталогу
+# и не находит индекс (feed не разложен по архитектурам). Рабочий формат проверен.
+APK_FEED_URL="$BASE_URL/25.12/packages.adb"
 APK_KEY_URL="$BASE_URL/keys/awg-pbr-apk.pem"
 OPKG_KEY_URL="$BASE_URL/keys/awg-pbr-opkg.pub"
 
@@ -23,8 +27,8 @@ echo "    Обнаружен: $PKGMGR"
 if [ "$PKGMGR" = "apk" ]; then
   echo "==> Добавление ключа подписи и репозитория (apk)..."
   wget -qO /etc/apk/keys/awg-pbr-apk.pem "$APK_KEY_URL"
-  grep -q "$BASE_URL" /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
-    echo "$BASE_URL" >> /etc/apk/repositories.d/customfeeds.list
+  grep -qF "$APK_FEED_URL" /etc/apk/repositories.d/customfeeds.list 2>/dev/null || \
+    echo "$APK_FEED_URL" >> /etc/apk/repositories.d/customfeeds.list
   echo "==> apk update && apk add luci-app-awg-pbr..."
   apk update
   apk add luci-app-awg-pbr
