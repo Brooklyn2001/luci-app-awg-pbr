@@ -46,7 +46,13 @@ IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
 
 # shellcheck disable=SC2019,SC2018  # намеренно tr 'A-Z' 'a-z': BusyBox tr не знает POSIX-классы
 iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }
-dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
+dom_set() {
+  if [ "$1" = "$IFACE" ]; then
+    echo "pbr_${1}_4_dst_ip_user"
+  else
+    echo "pbr_${1}_4_dst_ip_user_$(iface_suffix "$1")"
+  fi
+}
 cidr_set() {
   if [ "$1" = "$IFACE" ]; then
     echo "pbr_${1}_4_dst_ip_cidr_lists"

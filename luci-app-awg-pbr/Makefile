@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-awg-pbr
 PKG_VERSION:=2.0.0
-PKG_RELEASE:=9
+PKG_RELEASE:=10
 
 LUCI_TITLE:=LuCI support for AmneziaWG + PBR Split Routing
 LUCI_DESCRIPTION:=Web interface and automation engine for split tunneling via AmneziaWG, PBR, dnsmasq-full and DoH.
@@ -43,6 +43,7 @@ define Package/$(PKG_NAME)/postrm
 
 rm -f /etc/dnsmasq.d/pbr_custom.conf
 rm -f /etc/uci-defaults/99-awg-pbr
+rm -f /tmp/awg_pbr_*
 
 if [ -f /etc/crontabs/root ]; then
 	grep -v '/usr/lib/awg-pbr/engine.sh' /etc/crontabs/root > /tmp/crontabs.root.tmp 2>/dev/null
@@ -50,11 +51,12 @@ if [ -f /etc/crontabs/root ]; then
 	/etc/init.d/cron restart >/dev/null 2>&1
 fi
 
-for i in $(uci -q get awg-pbr.global.interface) $(uci -q get awg-pbr.global.interfaces); do
+for i in $$(uci -q get awg-pbr.global.interface) $$(uci -q get awg-pbr.global.interfaces); do
 	[ -n "$$i" ] || continue
-	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_user" 2>/dev/null
-	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_cidr_lists" 2>/dev/null
 	suf=$$(echo "$$i" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g')
+	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_user" 2>/dev/null
+	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_user_$${suf}" 2>/dev/null
+	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_cidr_lists" 2>/dev/null
 	nft flush set inet fw4 "pbr_$${i}_4_dst_ip_cidr_lists_$${suf}" 2>/dev/null
 done
 

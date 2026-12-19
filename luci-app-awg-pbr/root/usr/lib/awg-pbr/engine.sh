@@ -56,14 +56,21 @@ config_list_foreach global interfaces add_iface
 for _i in $ALL_VPN; do add_iface "$_i"; done
 IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
 
-# Имя сета доменов pbr одинаково для всех интерфейсов (pbr create_user_set).
-dom_set() { echo "pbr_${1}_4_dst_ip_user"; }
-
-# Суффикс CIDR-политики: основной интерфейс — legacy-имя cidr_lists,
-# дополнительные — cidr_lists_<iface> (уникальные секции pbr).
 # 'tr A-Z a-z' вместо tr [:upper:] [:lower:] — BusyBox не поддерживает классы POSIX.
 # shellcheck disable=SC2019,SC2018  # намеренно строки A-Z/a-z: BusyBox tr без POSIX-классов
 iface_suffix() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/_/g'; }
+
+# Суффикс сета доменов: основной интерфейс — user, дополнительные — user_<iface>.
+dom_set() {
+  if [ "$1" = "$IFACE" ]; then
+    echo "pbr_${1}_4_dst_ip_user"
+  else
+    echo "pbr_${1}_4_dst_ip_user_$(iface_suffix "$1")"
+  fi
+}
+
+# Суффикс CIDR-политики: основной интерфейс — legacy-имя cidr_lists,
+# дополнительные — cidr_lists_<iface> (уникальные секции pbr).
 cidr_set() {
   if [ "$1" = "$IFACE" ]; then
     echo "pbr_${1}_4_dst_ip_cidr_lists"
@@ -71,6 +78,7 @@ cidr_set() {
     echo "pbr_${1}_4_dst_ip_cidr_lists_$(iface_suffix "$1")"
   fi
 }
+
 
 # Миграция плоской раскладки файлов (до 2.0) в per-interface каталоги.
 migrate_lists_layout() {
@@ -106,7 +114,19 @@ check_dnsmasq() {
 # Политики pbr для каждого используемого интерфейса: без них pbr не создаст
 # сеты и маршруты. Основной интерфейс — legacy-имена user/cidr_lists.
 ensure_pbr_policies() {
-  local changed=0 iface suf
+    local changed=0 iface suf sup_list
+  sup_list=$(uci -q get pbr.config.supported_interface)
+  if [ -n "$sup_list" ]; then
+    for iface in $IFACES; do
+      case " $sup_list " in
+        *" $iface "*) ;;
+        *)
+          uci add_list pbr.config.supported_interface="$iface"
+          changed=1
+          ;;
+      esac
+    done
+  fi
   for iface in $IFACES; do
     if [ "$iface" = "$IFACE" ]; then
       if [ -z "$(uci -q get pbr.user)" ]; then
@@ -155,7 +175,7 @@ ensure_pbr_policies() {
 # чтобы не полагаться на порядок запуска pbr. При последующем pbr restart наборы
 # пересоздаются самим pbr по политикам — дубликаты имён/типов безвредны.
 ensure_nft_sets() {
-  local iface ds cs
+  local iface ds cs s
   for iface in $IFACES; do
     ds=$(dom_set "$iface")
     cs=$(cidr_set "$iface")
