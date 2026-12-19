@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-app-awg-pbr
 PKG_VERSION:=2.0.1
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 LUCI_TITLE:=LuCI support for AmneziaWG + PBR Split Routing
 LUCI_DESCRIPTION:=Web interface and automation engine for split tunneling via AmneziaWG, PBR, dnsmasq-full and DoH.
@@ -18,11 +18,15 @@ endef
 define Package/$(PKG_NAME)/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
+if [ -x /usr/libexec/ip-full ] && [ "$$(readlink /sbin/ip 2>/dev/null)" != "/usr/libexec/ip-full" ]; then
+	ln -sf /usr/libexec/ip-full /sbin/ip
+fi
 if [ -f /etc/uci-defaults/99-awg-pbr ]; then
 	sh /etc/uci-defaults/99-awg-pbr && rm -f /etc/uci-defaults/99-awg-pbr
 fi
 exit 0
 endef
+
 
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh

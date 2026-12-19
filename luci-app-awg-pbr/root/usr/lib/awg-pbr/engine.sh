@@ -110,6 +110,12 @@ check_dnsmasq() {
     echo "[ОШИБКА] dnsmasq не поддерживает nftset. Установите dnsmasq-full (заменив базовый dnsmasq), иначе доменная маршрутизация не заработает."
   fi
 }
+ensure_ip_full() {
+  if [ -x /usr/libexec/ip-full ] && [ "$(readlink /sbin/ip 2>/dev/null)" != "/usr/libexec/ip-full" ]; then
+    ln -sf /usr/libexec/ip-full /sbin/ip
+    echo "[OK] Восстановлен симлинк /sbin/ip -> /usr/libexec/ip-full."
+  fi
+}
 
 # Политики pbr для каждого используемого интерфейса: без них pbr не создаст
 # сеты и маршруты. Основной интерфейс — legacy-имена user/cidr_lists.
@@ -386,6 +392,7 @@ fetch_all() {
   }
   check_offloading
   check_dnsmasq
+  ensure_ip_full
   ensure_pbr_policies
   ensure_nft_sets
   setup_vpn_route
@@ -587,6 +594,7 @@ case "$1" in
     }
     check_offloading
     check_dnsmasq
+    ensure_ip_full
     ensure_pbr_policies
     ensure_nft_sets
     sync_cron
