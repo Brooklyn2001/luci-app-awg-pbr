@@ -24,9 +24,11 @@ if [ "$PKGMGR" = "apk" ]; then
   sed -i '\|'"$BASE_URL"'|d' /etc/apk/repositories.d/customfeeds.list 2>/dev/null || true
 else
   opkg remove luci-app-awg-pbr || true
-  opkg remove dnsmasq-full && opkg install dnsmasq || true
   rm -f /etc/opkg/keys/awg-pbr-opkg.pub
   sed -i '\|'"$BASE_URL"'|d' /etc/opkg/customfeeds.conf 2>/dev/null || true
+  echo "    Примечание: dnsmasq-full оставлен установленным." >&2
+  echo "    Откат на базовый dnsmasq вручную: opkg remove dnsmasq-full && opkg install dnsmasq" >&2
+  echo "    (только если dnsmasq-full больше не нужен другим пакетам)." >&2
 fi
 
 echo "==> Готово. luci-app-awg-pbr удалён."

@@ -58,7 +58,7 @@ for iface in $ALL_VPN; do
 done
 
 # Основной интерфейс в global.interface указывает на автоопределённый VPN-интерфейс
-# (иначе engine.sh/rpcd возьмут дефолтный 'AWG1').
+# (иначе engine.sh/rpcd возьмут первый реальный AmneziaWG/WireGuard из сети).
 uci set awg-pbr.global.interface="$PRIM_IFACE"
 
 # source-секции, у которых интерфейс пуст или не существует в сети, перепривязываем

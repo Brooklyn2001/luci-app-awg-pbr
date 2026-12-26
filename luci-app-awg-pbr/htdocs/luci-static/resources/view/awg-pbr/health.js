@@ -32,14 +32,14 @@ return view.extend({
 				healthBodyEl.removeChild(healthBodyEl.firstChild);
 			healthRow(_('dnsmasq-full с nftset'), !!hh.dnsmasq_nftset, hh.dnsmasq_nftset ? _('поддерживает nftset') : _('установите dnsmasq-full'));
 			healthRow(_('Сервис pbr'), !!hh.pbr_running, hh.pbr_running ? _('запущен') : _('не запущен'));
-			healthRow(_('VPN-интерфейс ' + (hh.interface || 'AWG1')), !!hh.iface_up, hh.iface_up ? _('поднят') : _('не найден'));
+			healthRow(_('VPN-интерфейс ' + (hh.interface || 'не определён')), !!hh.iface_up, hh.iface_up ? _('поднят') : _('не найден'));
 			healthRow(_('Flow Offloading'), !hh.offloading, hh.offloading ? _('включён — отключите') : _('выключен'));
 			healthRow(_('DoH через VPN') + ' (127.0.0.1:' + (hh.doh_port || 5053) + ')', !!hh.doh_vpn, hh.doh_vpn ? _('отвечает') : _('недоступен'));
 			healthRow(_('DoH через WAN') + ' (127.0.0.1:' + (hh.doh_port_wan || 5054) + ')', !!hh.doh_wan, hh.doh_wan ? _('отвечает') : _('недоступен'));
 			healthRow(_('nft-набор доменов'), !!hh.nft_dom_set, hh.nft_dom_set ? _('существует') : _('отсутствует'));
 			healthRow(_('nft-набор подсетей'), !!hh.nft_cidr_set, hh.nft_cidr_set ? _('существует') : _('отсутствует'));
 			Object.keys(hh.ifaces || {}).forEach(function(name) {
-				if (name === (hh.interface || 'AWG1'))
+				if (name === (hh.interface || ''))
 					return;
 				var ii = hh.ifaces[name] || {};
 				healthRow(_('VPN-интерфейс ' + name), !!ii.up, ii.up ? _('поднят') : _('не найден'));
@@ -76,7 +76,7 @@ return view.extend({
 				lines.push('В списке маршрутизации: ' + (res.in_list ? 'ДА' : 'нет'));
 				if (res.list_interface)
 					lines.push('Интерфейс списка: ' + res.list_interface);
-				lines.push('VPN-интерфейс: ' + (res.interface || 'AWG1'));
+				lines.push('VPN-интерфейс: ' + (res.interface || 'не определён'));
 				lines.push('Резолвится в IP: ' + (res.resolved_ips || '—'));
 				lines.push('IP в nftset (пойдёт через VPN): ' + (res.in_nftset || '—'));
 				lines.push('Маршрут: ' + (res.route || '—'));

@@ -5,14 +5,22 @@
 
 return view.extend({
 load: function() {
-return uci.load('awg-pbr');
+return Promise.all([ uci.load('awg-pbr'), uci.load('network') ]);
 },
 
 render: function() {
 var m, s, o;
 
-var primary = uci.get('awg-pbr', 'global', 'interface') || 'AWG1';
-var ifaces = [ primary ];
+// Основной интерфейс: из конфига, иначе первый реальный AmneziaWG/WireGuard
+// из сети (как делает бэкенд) — без хардкода имён.
+var primary = uci.get('awg-pbr', 'global', 'interface');
+if (!primary) {
+var vpnSec = uci.sections('network', 'interface').filter(function(sec) {
+return sec.proto === 'amneziawg' || sec.proto === 'wireguard';
+})[0];
+primary = vpnSec ? vpnSec['.name'] : '';
+}
+var ifaces = primary ? [ primary ] : [];
 var pool = uci.get('awg-pbr', 'global', 'interfaces');
 (pool ? (Array.isArray(pool) ? pool : [ pool ]) : []).forEach(function(i) {
 if (i && ifaces.indexOf(i) < 0)

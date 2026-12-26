@@ -73,6 +73,35 @@ valid_iface() {
 }
 custom_file() { echo "/etc/pbr_lists/$(valid_iface "$1")/custom_list.txt"; }
 
+# Количество элементов nft-набора: считаем записи между 'elements = {' и '}' (RS=',')
+# вместо grep по всему выводу — иначе цифра ловит IP из заголовка и разворачивает диапазоны неточно.
+count_set() {
+  nft list set inet fw4 "$1" 2>/dev/null | awk -v RS=',' '
+    {
+      line = $0
+      if (line ~ /elements[ \t]*=/) { seen = 1; sub(/.*elements[ \t]*=[ \t]*\{[ \t]*/, "", line) }
+      gsub(/^[ \t]+|[ \t]+$/, "", line)
+      sub(/[ \t]*\}.*/, "", line)
+      if (seen && line != "") n++
+    }
+    END { print n + 0 }'
+}
+
+# Запуск engine.sh в фоне с PID-файлом и общим логом (виден на вкладке «Обзор»).
+# Возвращает 1, если фоновое задание уже идёт. save_custom/import_config не должны
+# блокировать RPC-вызов на время рестарта dnsmasq — применение уходит в фон.
+start_bg_engine() {
+  if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+    return 1
+  fi
+  (
+    /usr/lib/awg-pbr/engine.sh "$1" > "$LOG_FILE" 2>&1
+    rm -f "$PID_FILE"
+  ) </dev/null >/dev/null 2>&1 &
+  echo $! > "$PID_FILE"
+  return 0
+}
+
 CUSTOM_FILE=$(custom_file "$IFACE")
 NFT_DOM_SET=$(dom_set "$IFACE")
 NFT_CIDR_SET=$(cidr_set "$IFACE")
@@ -158,6 +187,11 @@ case "$1" in
     case "$2" in
       status)
         handshake=$(awg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}')
+        # Fallback на классический wg: на роутере с чистым WireGuard (без awg-утилит)
+        # иначе handshake вечно «Нет связи», хотя туннель жив.
+        if [ -z "$handshake" ]; then
+          handshake=$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk '{print $2}')
+        fi
         now=$(date +%s)
         hs_age=-1
         [ -n "$handshake" ] && [ "$handshake" -gt 0 ] && hs_age=$((now - handshake))
@@ -165,7 +199,7 @@ case "$1" in
         # Агрегаты по всем интерфейсам пула.
         dom_ips=0; cidr_nets=0; dom_total=0
         for iface in $IFACES; do
-          n=$(nft list set inet fw4 "$(dom_set "$iface")" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | wc -l)
+          n=$(count_set "$(dom_set "$iface")")
           dom_ips=$((dom_ips + n))
           n=$(wc -l < "/etc/pbr_lists/${iface}/cdn_subnets.cidr" 2>/dev/null || echo 0)
           cidr_nets=$((cidr_nets + n))
@@ -214,19 +248,13 @@ case "$1" in
         json_dump
         ;;
       run_update)
-        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        if ! start_bg_engine update; then
           json_init
           json_add_int "code" 1
           json_add_string "output" "Обновление уже выполняется в фоне."
           json_dump
           exit 0
         fi
-
-        (
-          /usr/lib/awg-pbr/engine.sh update > "$LOG_FILE" 2>&1
-          rm -f "$PID_FILE"
-        ) </dev/null >/dev/null 2>&1 &
-        echo $! > "$PID_FILE"
 
         json_init
         json_add_int "code" 0
@@ -260,7 +288,11 @@ case "$1" in
         json_get_var req_iface interface
         cf=$(custom_file "$req_iface")
         write_custom_file "$cf" "$content"
-        out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
+        if start_bg_engine apply; then
+          out="Список сохранён. Применение конфигурации запущено в фоне — прогресс на вкладке «Обзор и управление»."
+        else
+          out="Список сохранён, но уже идёт фоновое задание — применение отложено; повторите позже или нажмите «Обновить списки сейчас»."
+        fi
         json_init
         json_add_int "code" 0
         json_add_string "output" "$out"
@@ -273,8 +305,9 @@ case "$1" in
         offloading=0
         [ "$(uci -q get firewall.@defaults[0].flow_offloading || echo 0)" = "1" ] && offloading=1
         [ "$(uci -q get firewall.@defaults[0].flow_offloading_hw || echo 0)" = "1" ] && offloading=1
-        # сервис pbr
-        /etc/init.d/pbr enabled 2>/dev/null && pbr_running=1 || pbr_running=0
+        # сервис pbr: проверяем фактическую работу (procd 'running'), а не только
+        # автозагрузку ('enabled') — иначе Health Check зелёный при мёртвом сервисе.
+        /etc/init.d/pbr running 2>/dev/null && pbr_running=1 || pbr_running=0
         # интерфейс VPN (основной)
         ip link show dev "$IFACE" >/dev/null 2>&1 && iface_up=1 || iface_up=0
         # локальные DoH-инстансы: LISTEN на настроенных портах (doh_port / doh_port_wan),
@@ -425,11 +458,20 @@ case "$1" in
         printf '%s\n' "$uci_data" > /etc/config/awg-pbr.tmp
         mv /etc/config/awg-pbr.tmp /etc/config/awg-pbr
 
-        # Перечитываем пул интерфейсов из импортированного конфига.
+        # Перечитываем пул интерфейсов из импортированного конфига. Дефолтного
+        # имени нет: пустой или фантомный interface заменяется автоопределённым
+        # первым VPN-интерфейсом сети (как в начале скрипта).
         config_load awg-pbr
-        config_get IFACE global interface "AWG1"
-        IFACES="$IFACE"
+        IFACES=""
+        config_get IFACE global interface ""
         config_list_foreach global interfaces add_iface
+        for _i in $ALL_VPN; do add_iface "$_i"; done
+        IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
+        if [ -z "$IFACE" ] || ! echo " $IFACES " | grep -q " $IFACE "; then
+          IFACE="$(detect_primary_iface)"
+          add_iface "$IFACE"
+          IFACES="$(printf '%s' "$IFACES" | tr -s ' ' | sed 's/^ *//;s/ *$//')"
+        fi
 
         # Пользовательские списки: per-interface (v2) или legacy-поле (v1).
         if json_select custom_lists 2>/dev/null; then
@@ -443,11 +485,14 @@ case "$1" in
           write_custom_file "$(custom_file "$IFACE")" "$custom_data"
         fi
 
-        out=$(/usr/lib/awg-pbr/engine.sh apply 2>&1)
+        if start_bg_engine apply; then
+          out="Конфигурация импортирована. Применение запущено в фоне — прогресс на вкладке «Обзор и управление»."
+        else
+          out="Конфигурация импортирована, но уже идёт фоновое задание — нажмите «Обновить списки сейчас» после его завершения."
+        fi
         json_init
         json_add_int "code" 0
-        json_add_string "output" "Конфигурация импортирована и применена.
-$out"
+        json_add_string "output" "$out"
         json_dump
         ;;
     esac

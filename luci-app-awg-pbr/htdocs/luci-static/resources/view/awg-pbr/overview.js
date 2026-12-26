@@ -70,7 +70,8 @@ return view.extend({
 				missing.push('pbr_' + s.interface + '_4_dst_ip_cidr_lists');
 			if (missing.length) {
 				nftWarnEl.textContent = 'Не найдены nft-наборы pbr: ' + missing.join(', ') +
-					'. Убедитесь, что сервис pbr запущен и настроен на интерфейс ' + (s.interface || 'AWG1') + '.';
+					'. Убедитесь, что сервис pbr запущен и настроен на VPN-интерфейс (' +
+					(s.interface ? s.interface : 'интерфейс не определён') + ').';
 				nftWarnEl.style.display = '';
 			}
 			else {
@@ -91,46 +92,67 @@ return view.extend({
 			});
 		}, 3);
 
-		var ifaceList = (st.interfaces || st.interface || 'AWG1').split(/\s+/).filter(Boolean);
-		var customIfaceSel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-bottom:8px;' });
-		ifaceList.forEach(function(i) {
-			customIfaceSel.appendChild(E('option', { 'value': i }, i));
-		});
-		customIfaceSel.value = st.interface || ifaceList[0];
+		var ifaceList = (st.interfaces || st.interface || '').split(/\s+/).filter(Boolean);
 
-		var textarea = E('textarea', {
-			'class': 'cbi-input-textarea',
-			'style': 'width:100%; font-family:monospace;',
-			'rows': 10,
-			'placeholder': 'Введите корневые домены по одному на строку (например: example.com)'
-		}, custom);
-
-		customIfaceSel.addEventListener('change', function() {
-			callGetCustom(customIfaceSel.value).then(function(res) {
-				textarea.value = res.content || '';
+		var editorNode;
+		if (ifaceList.length) {
+			var customIfaceSel = E('select', { 'class': 'cbi-input-select', 'style': 'margin-bottom:8px;' });
+			ifaceList.forEach(function(i) {
+				customIfaceSel.appendChild(E('option', { 'value': i }, i));
 			});
-		});
+			customIfaceSel.value = st.interface || ifaceList[0];
 
-		var handleUpdate = function() {
-			callRunUpdate().then(function(res) {
-				ui.addNotification(null, E('p', res.output));
-				callStatus().then(updateView);
-			});
-		};
+			var textarea = E('textarea', {
+				'class': 'cbi-input-textarea',
+				'style': 'width:100%; font-family:monospace;',
+				'rows': 10,
+				'placeholder': 'Введите корневые домены по одному на строку (например: example.com)'
+			}, custom);
 
-		var handleClean = function() {
-			callCleanStubs().then(function(res) {
-				ui.addNotification(null, E('p', res.output || _('Очистка завершена')));
-				callStatus().then(updateView);
+			customIfaceSel.addEventListener('change', function() {
+				callGetCustom(customIfaceSel.value).then(function(res) {
+					textarea.value = res.content || '';
+				});
 			});
-		};
 
-		var handleSaveCustom = function() {
-			callSaveCustom(textarea.value, customIfaceSel.value).then(function(res) {
-				ui.addNotification(null, E('p', res.output || _('Пользовательский список сохранён')));
-				callStatus().then(updateView);
-			});
-		};
+			var handleUpdate = function() {
+				callRunUpdate().then(function(res) {
+					ui.addNotification(null, E('p', res.output));
+					callStatus().then(updateView);
+				});
+			};
+
+			var handleClean = function() {
+				callCleanStubs().then(function(res) {
+					ui.addNotification(null, E('p', res.output || _('Очистка завершена')));
+					callStatus().then(updateView);
+				});
+			};
+
+			var handleSaveCustom = function() {
+				callSaveCustom(textarea.value, customIfaceSel.value).then(function(res) {
+					ui.addNotification(null, E('p', res.output || _('Пользовательский список сохранён')));
+					callStatus().then(updateView);
+				});
+			};
+
+			editorNode = E('div', { 'class': 'cbi-section' }, [
+				E('h3', _('Пользовательский список доменов (custom_list.txt)')),
+				E('div', { 'class': 'cbi-section-descr' }, _('Указывайте корневые домены по одному на строку (поддомены подхватятся автоматически). Список ведётся отдельно для каждого интерфейса.')),
+				customIfaceSel,
+				textarea,
+				E('div', { 'style': 'margin-top:10px;' }, [
+					E('button', { 'class': 'btn cbi-button-save', 'click': handleSaveCustom }, _('Сохранить и применить список'))
+				])
+			]);
+		}
+		else {
+			// Пул пуст (ни одного VPN-интерфейса в сети) — редактировать нечего.
+			editorNode = E('div', { 'class': 'cbi-section' }, [
+				E('h3', _('Пользовательский список доменов (custom_list.txt)')),
+				E('div', { 'class': 'cbi-section-descr' }, _('VPN-интерфейс не определён. Настройте интерфейс AmneziaWG/WireGuard (Сеть → Интерфейсы) и сохраните настройки — список станет доступен.'))
+			]);
+		}
 
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', _('AWG Split Routing — Статус и управление')),
@@ -141,7 +163,7 @@ return view.extend({
 				E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left', 'width': '35%' }, _('Интерфейс VPN')),
-						E('td', { 'class': 'td left' }, [ E('strong', st.interface || 'AWG1'), ' — ', hsEl ])
+						E('td', { 'class': 'td left' }, [ E('strong', st.interface || _('не определён')), ' — ', hsEl ])
 					]),
 					E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left' }, _('Доменов в списках')),
@@ -166,15 +188,7 @@ return view.extend({
 				])
 			]),
 			logSectionEl,
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', _('Пользовательский список доменов (custom_list.txt)')),
-				E('div', { 'class': 'cbi-section-descr' }, _('Указывайте корневые домены по одному на строку (поддомены подхватятся автоматически). Список ведётся отдельно для каждого интерфейса.')),
-				customIfaceSel,
-				textarea,
-				E('div', { 'style': 'margin-top:10px;' }, [
-					E('button', { 'class': 'btn cbi-button-save', 'click': handleSaveCustom }, _('Сохранить и применить список'))
-				])
-			])
+			editorNode
 		]);
 	},
 

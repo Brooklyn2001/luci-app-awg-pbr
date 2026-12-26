@@ -17,6 +17,13 @@ return uci.load('network');
 render: function() {
 var m, s, o;
 
+// Дефолт основного интерфейса — первый реальный AmneziaWG/WireGuard из сети
+// (как делает бэкенд), без хардкода имён.
+var vpnIfaces = uci.sections('network', 'interface').filter(function(sec) {
+return sec.proto === 'amneziawg' || sec.proto === 'wireguard';
+}).map(function(sec) { return sec['.name']; });
+var firstVpn = vpnIfaces[0] || '';
+
 m = new form.Map('awg-pbr', _('Базовые настройки AWG Split Routing'),
 _('Параметры привязки к интерфейсу AmneziaWG и локальному шифрованному DNS (https-dns-proxy).'));
 
@@ -28,7 +35,7 @@ o.rmempty = false;
 
 o = s.option(widgets.NetworkSelect, 'interface', _('Основной интерфейс VPN (AmneziaWG)'),
 _('Используется для DoH через VPN, загрузки Telegram и как интерфейс по умолчанию для источников.'));
-o.default = 'AWG1';
+o.default = firstVpn;
 o.rmempty = false;
 
 o = s.option(form.DynamicList, 'interfaces', _('Пул VPN-интерфейсов'),
@@ -37,7 +44,6 @@ uci.sections('network', 'interface').forEach(function(sec) {
 if (sec['.name'] !== 'loopback')
 o.value(sec['.name'], sec['.name']);
 });
-o.default = 'AWG1';
 
 o = s.option(form.Value, 'doh_port', _('Локальный порт DoH (через VPN)'),
 _('Порт экземпляра https-dns-proxy, трафик которого направлен в туннель (по умолчанию 5053).'));
