@@ -121,6 +121,15 @@ ensure_ip_full() {
 # сеты и маршруты. Основной интерфейс — legacy-имена user/cidr_lists.
 ensure_pbr_policies() {
     local changed=0 iface suf sup_list
+  # pbr в OpenWrt по умолчанию отключён (option enabled '0'): без включения
+  # сервиса политики мертвы — ни цепочек mangle, ни fwmark-правил ip rule,
+  # и выборочная маршрутизация не работает вообще.
+  if [ "$(uci -q get pbr.config.enabled)" != "1" ]; then
+    uci -q get pbr.config >/dev/null 2>&1 || uci set pbr.config='pbr'
+    uci set pbr.config.enabled='1'
+    /etc/init.d/pbr enable
+    changed=1
+  fi
   sup_list=$(uci -q get pbr.config.supported_interface)
   if [ -n "$sup_list" ]; then
     for iface in $IFACES; do
@@ -258,9 +267,13 @@ CIDR_RE='^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
 # Собственный трафик роутера pbr не маркирует (политики работают в PREROUTING),
 # поэтому на время обновления направляем его в туннель сами:
 # ip rule from <IP туннеля> -> таблица с default dev <туннель>.
-# Таблица/префикс правила фиксированные, вне диапазона pbr (201+) и mwan3.
+# Таблица фиксированная. Приоритет 25000 выбран сознательно: современный pbr
+# размещает свои fwmark-правила в окне вокруг uplink_ip_rules_priority
+# (дефолт 30000, окно ~29745-30001), а старый pref 30000 совпадал с ним —
+# teardown по голому 'ip rule del pref' сносил чужое правило и убивал маршрутизацию
+# pbr после каждого обновления. Удаляем строго по селектору from/table.
 UPDATE_RT_TABLE=300
-UPDATE_RULE_PREF=30000
+UPDATE_RULE_PREF=25000
 VPN_SRC_IP=""
 
 setup_vpn_route() {
@@ -269,7 +282,7 @@ setup_vpn_route() {
     echo "[ВНИМАНИЕ] Интерфейс $IFACE недоступен или без IPv4-адреса — списки будут загружены напрямую через WAN."
     return 0
   fi
-  ip rule del pref "$UPDATE_RULE_PREF" 2>/dev/null
+  ip rule del from "$VPN_SRC_IP" table "$UPDATE_RT_TABLE" 2>/dev/null
   ip route replace default dev "$IFACE" table "$UPDATE_RT_TABLE"
   ip rule add from "$VPN_SRC_IP" table "$UPDATE_RT_TABLE" pref "$UPDATE_RULE_PREF"
   echo "[OK] Обновление списков пойдёт через VPN ($IFACE, $VPN_SRC_IP)."
@@ -277,7 +290,7 @@ setup_vpn_route() {
 
 teardown_vpn_route() {
   [ -n "$VPN_SRC_IP" ] || return 0
-  ip rule del pref "$UPDATE_RULE_PREF" 2>/dev/null
+  ip rule del from "$VPN_SRC_IP" table "$UPDATE_RT_TABLE" 2>/dev/null
   ip route flush table "$UPDATE_RT_TABLE" 2>/dev/null
 }
 

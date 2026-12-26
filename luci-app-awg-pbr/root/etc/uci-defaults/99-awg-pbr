@@ -88,6 +88,15 @@ if [ -z "$(uci -q get pbr.cidr_lists)" ]; then
 fi
 uci commit pbr
 
+# pbr в OpenWrt по умолчанию отключён (option enabled '0'): без включения сервиса
+# политики не создают ни цепочек mangle, ни fwmark-правил ip rule — выборочная
+# маршрутизация не работает вообще. Включаем штатно (engine.sh продублирует
+# это при каждом apply для уже установленных систем).
+uci -q get pbr.config >/dev/null 2>&1 || uci set pbr.config='pbr'
+uci set pbr.config.enabled='1'
+/etc/init.d/pbr enable
+uci commit pbr
+
 # На свежем роутере у pbr ещё нет nft-наборов и цепей (политики только что созданы).
 # Перезапуск создаёт их штатно по интерфейсу prim, чтобы post-install не ругался
 # «Не найден nft-набор» и маршрутизация работала сразу.

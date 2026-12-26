@@ -32,6 +32,7 @@ return view.extend({
 				healthBodyEl.removeChild(healthBodyEl.firstChild);
 			healthRow(_('dnsmasq-full с nftset'), !!hh.dnsmasq_nftset, hh.dnsmasq_nftset ? _('поддерживает nftset') : _('установите dnsmasq-full'));
 			healthRow(_('Сервис pbr'), !!hh.pbr_running, hh.pbr_running ? _('запущен') : _('не запущен'));
+			healthRow(_('Автозагрузка pbr'), !!hh.pbr_enabled, hh.pbr_enabled ? _('включена') : _('выключена — маршрутизация не поднимется после перезагрузки'));
 			healthRow(_('VPN-интерфейс ' + (hh.interface || 'не определён')), !!hh.iface_up, hh.iface_up ? _('поднят') : _('не найден'));
 			healthRow(_('Flow Offloading'), !hh.offloading, hh.offloading ? _('включён — отключите') : _('выключен'));
 			healthRow(_('DoH через VPN') + ' (127.0.0.1:' + (hh.doh_port || 5053) + ')', !!hh.doh_vpn, hh.doh_vpn ? _('отвечает') : _('недоступен'));
