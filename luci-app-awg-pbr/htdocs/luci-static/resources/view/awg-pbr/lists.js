@@ -2,6 +2,10 @@
 'require view';
 'require form';
 'require uci';
+'require rpc';
+'require ui';
+
+var callRunUpdate = rpc.declare({ object: 'luci.awg-pbr', method: 'run_update' });
 
 return view.extend({
 load: function() {
@@ -85,6 +89,19 @@ s.addremove = false;
 o = s.option(form.Flag, 'telegram_cidr', _('Загружать подсети Telegram (core.telegram.org)'),
 _('Подсети Telegram загружаются через основной интерфейс VPN.'));
 o.rmempty = false;
+
+// Перенос источника на другой интерфейс меняет только UCI — per-interface
+// файлы /etc/pbr_lists/<iface>/opencck_auto.txt пересобираются лишь при полном
+// обновлении (engine.sh update). Без него применение оставляет домены на
+// прежнем интерфейсе, поэтому после сохранения запускаем фоновое обновление.
+var origHandleSaveApply = m.handleSaveApply.bind(m);
+m.handleSaveApply = function() {
+return origHandleSaveApply().then(function() {
+return callRunUpdate().then(function(res) {
+ui.addNotification(null, E('p', res.output));
+});
+});
+};
 
 return m.render();
 }
