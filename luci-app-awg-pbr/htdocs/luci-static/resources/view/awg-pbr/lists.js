@@ -90,19 +90,20 @@ o = s.option(form.Flag, 'telegram_cidr', _('Загружать подсети Te
 _('Подсети Telegram загружаются через основной интерфейс VPN.'));
 o.rmempty = false;
 
+return m.render();
+},
+
 // Перенос источника на другой интерфейс меняет только UCI — per-interface
 // файлы /etc/pbr_lists/<iface>/opencck_auto.txt пересобираются лишь при полном
 // обновлении (engine.sh update). Без него применение оставляет домены на
-// прежнем интерфейсе, поэтому после сохранения запускаем фоновое обновление.
-var origHandleSaveApply = m.handleSaveApply.bind(m);
-m.handleSaveApply = function() {
-return origHandleSaveApply().then(function() {
+// прежнем интерфейсе, поэтому после «Сохранить и применить» запускаем
+// фоновое обновление. Хук — на уровне view (handleSaveApply живёт в LuCI.view,
+// а не в form.Map).
+handleSaveApply: function(ev, mode) {
+return this.super('handleSaveApply', [ ev, mode ]).then(function() {
 return callRunUpdate().then(function(res) {
 ui.addNotification(null, E('p', res.output));
 });
 });
-};
-
-return m.render();
 }
 });
