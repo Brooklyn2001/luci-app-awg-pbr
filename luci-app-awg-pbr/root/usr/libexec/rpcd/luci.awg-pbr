@@ -231,6 +231,18 @@ case "$1" in
         fi
 
         json_init
+
+        # Активность каждого интерфейса пула: возраст самого свежего handshake
+        # (-1 — нет связи). awg с fallback на wg, как для основного интерфейса.
+        json_add_object "handshakes"
+        for _iface in $IFACES; do
+          _hs=$(awg show "$_iface" latest-handshakes 2>/dev/null | awk '{ if ($2+0 > m) m=$2 } END { if (NR) print m+0 }')
+          [ -z "$_hs" ] && _hs=$(wg show "$_iface" latest-handshakes 2>/dev/null | awk '{ if ($2+0 > m) m=$2 } END { if (NR) print m+0 }')
+          _age=-1
+          [ -n "$_hs" ] && [ "$_hs" -gt 0 ] && _age=$((now - _hs))
+          json_add_int "$_iface" "$_age"
+        done
+        json_close_object
         json_add_string "interface" "$IFACE"
         json_add_string "interfaces" "$IFACES"
         json_add_int "handshake_age" "$hs_age"

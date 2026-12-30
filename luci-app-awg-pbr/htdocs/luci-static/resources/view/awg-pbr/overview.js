@@ -19,7 +19,7 @@ return view.extend({
 		var st = data.at(0) || {};
 		var custom = (data.at(1) && data.at(1).content) || '';
 
-		var hsEl = E('span');
+		var hsListEl = E('div');
 		var domTotalEl = E('span');
 		var domIpsEl = E('span');
 		var cidrNetsEl = E('span');
@@ -41,12 +41,23 @@ return view.extend({
 		]);
 
 		var updateView = function(s) {
-			var isOk = (s.handshake_age >= 0 && s.handshake_age < 300);
-			hsEl.style.color = isOk ? '#4caf50' : '#f44336';
-			hsEl.style.fontWeight = 'bold';
-			hsEl.textContent = isOk
-				? ('Активен (handshake ' + s.handshake_age + ' сек. назад)')
-				: 'Нет связи или давно не обновлялся';
+			// Статус по каждому интерфейсу пула; старое поле handshake_age —
+			// фолбэк для основного интерфейса, если бэкенд старой версии.
+			while (hsListEl.firstChild)
+				hsListEl.removeChild(hsListEl.firstChild);
+			var hs = s.handshakes || {};
+			var names = (s.interfaces || s.interface || '').split(/\s+/).filter(Boolean);
+			names.forEach(function(name) {
+				var age = (hs[name] !== undefined) ? hs[name] : (name === s.interface ? s.handshake_age : -1);
+				var ok = (age >= 0 && age < 300);
+				hsListEl.appendChild(E('div', [
+					E('strong', name), ' — ',
+					E('span', { 'style': 'color:' + (ok ? '#4caf50' : '#f44336') + ';font-weight:bold;' },
+						ok ? ('Активен (handshake ' + age + ' сек. назад)') : _('Нет связи или давно не обновлялся'))
+				]));
+			});
+			if (!names.length)
+				hsListEl.textContent = _('не определён');
 
 			domTotalEl.textContent = String(s.total_domains || 0);
 			domIpsEl.textContent = String(s.active_domain_ips || 0);
@@ -162,8 +173,8 @@ return view.extend({
 				progressWrapEl,
 				E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr' }, [
-						E('td', { 'class': 'td left', 'width': '35%' }, _('Интерфейс VPN')),
-						E('td', { 'class': 'td left' }, [ E('strong', st.interface || _('не определён')), ' — ', hsEl ])
+						E('td', { 'class': 'td left', 'width': '35%' }, _('VPN-интерфейсы')),
+						E('td', { 'class': 'td left' }, hsListEl)
 					]),
 					E('tr', { 'class': 'tr' }, [
 						E('td', { 'class': 'td left' }, _('Доменов в списках')),
